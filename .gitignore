@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+*.egg-info/
+/tools/
+/spec/states/
+*_TTrace_*
+.env
