@@ -1,0 +1,17 @@
+[project]
+name = "perpetual"
+version = "0.1.0"
+description = "A harness that keeps building until a goal's check passes"
+requires-python = ">=3.12"
+dependencies = ["anthropic==2.25.0"]
+
+[project.scripts]
+perpetual = "perpetual.__main__:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["perpetual"]
+package-data = { perpetual = ["ui.html", "sandbox.Dockerfile"] }
