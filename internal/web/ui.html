@@ -154,7 +154,7 @@ const waitingFor = t => (t.after || []).filter(id => tasks.get(id)?.state !== "v
 
 const lastLine = s => s.trim().split("\n").at(-1).slice(0, 160);
 const money = micros => "$" + (micros / 1e6).toFixed(micros && micros < 1e4 ? 4 : 2);
-const reach = a => a?.checks ? "Each check gets a new container: no network, none of your files or keys, no extra rights" : !a?.sandbox ? "An ordinary process, with no sandbox" : "Its own container: none of your files or keys, no extra rights, " + (a.door ? `and one way out, to ${a.door.free ? "a made-up model" : a.door.model}` : "no network");
+const reach = a => a?.checks ? "Each check gets a new container: no network, none of your files or keys, no extra rights" : !a?.sandbox ? "An ordinary process, with no sandbox" : (a.secret ? "Its own container: none of your files, no extra rights, only its Claude login, " : "Its own container: none of your files or keys, no extra rights, ") + (a.door ? `and one way out, to ${a.door.free ? "a made-up model" : a.door.model}` : "no network");
 
 // --- The same events in plain words. ---
 function words(e) {
@@ -429,7 +429,7 @@ function drawNeeds() {
 // --- Frame ---
 function spending() {
   const door = team.find(a => a.door)?.door;
-  return !door ? "all scripted, " + money(spent) : door.free ? `${money(spent)} of made-up money used` : `${money(spent)} of ${money(door.limit)} used`;
+  return !door ? "all scripted, " + money(spent) : door.free ? `${money(spent)} of made-up money used` : `${money(spent)} of ${money(door.limit)} used${team.some(a => a.secret) ? " (at list prices, on your subscription)" : ""}`;
 }
 function draw() {
   const busy = [...runs.values()].filter(r => r.state === "running").length, stuck = [...tasks.values()].filter(t => t.state === "blocked").length;
