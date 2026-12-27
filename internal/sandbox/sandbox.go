@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"strconv"
@@ -21,8 +23,12 @@ import (
 //go:embed Dockerfile
 var dockerfile []byte
 
-// Binary is where this program is found inside the sandbox. Nothing else of ours is there.
-const Binary = "/perpetual"
+// Where things are found inside the sandbox. Nothing else of ours is there.
+const (
+	Binary = "/perpetual"            // this program
+	door   = "/door"                 // the socket that leads out, for agents that have one
+	Out    = "http://127.0.0.1:8080" // where the agent finds that door
+)
 
 // Sandbox starts containers for the harness whose data is in Home.
 type Sandbox struct {
@@ -49,8 +55,9 @@ func Open(home, binary string) (*Sandbox, error) {
 }
 
 // Command returns the command that runs an agent in a new container. env is everything the
-// agent's environment contains.
-func (s *Sandbox) Command(run int64, env, agent []string) []string {
+// agent's environment contains. show maps files here to where the agent sees them, read-only.
+// socket is the agent's way out, or "".
+func (s *Sandbox) Command(run int64, env, agent []string, show map[string]string, socket string) []string {
 	args := []string{"docker", "run", "-i", "--rm", "--pull", "never", "--log-driver", "none",
 		"--label", "perpetual.home=" + hash([]byte(s.home)), "--label", fmt.Sprint("perpetual.run=", run),
 		"--network", "none", "--dns", "127.0.0.1", // or Docker copies in the address of our name server
@@ -58,6 +65,12 @@ func (s *Sandbox) Command(run int64, env, agent []string) []string {
 		"--pids-limit", "512", "--memory", "2g", "--memory-swap", "2g", "--cpus", "2", "--ulimit", "core=0",
 		"--read-only", "--tmpfs", "/tmp:exec,size=512m,mode=1777", "--tmpfs", "/work:exec,size=1g,mode=1777", "-w", "/work", "-e", "HOME=/tmp",
 		"--mount", "type=bind,readonly,src=" + s.binary + ",dst=" + Binary}
+	for from, to := range show {
+		args = append(args, "--mount", "type=bind,readonly,src="+from+",dst="+to)
+	}
+	if socket != "" {
+		args = append(args, "--mount", "type=bind,readonly,src="+socket+",dst="+door)
+	}
 	for _, v := range env {
 		args = append(args, "-e", v)
 	}
@@ -68,6 +81,11 @@ func (s *Sandbox) Command(run int64, env, agent []string) []string {
 // agent does. It also ends when the harness goes away, which closes the input, and the kernel then
 // ends everything else in the container.
 func Inside(agent []string) error {
+	if _, err := os.Stat(door); err == nil {
+		if err := carry(); err != nil {
+			return err
+		}
+	}
 	r, w, err := os.Pipe()
 	if err != nil {
 		return err
@@ -103,6 +121,34 @@ func Inside(agent []string) error {
 			os.Exit(status.ExitStatus())
 		}
 	}
+}
+
+// carry passes connections from inside the container to the door. The container has no network, so
+// this address is reachable only from within it.
+func carry() error {
+	l, err := net.Listen("tcp", strings.TrimPrefix(Out, "http://"))
+	if err != nil {
+		return err
+	}
+	go func() {
+		for {
+			in, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer in.Close()
+				out, err := net.Dial("unix", door)
+				if err != nil {
+					return
+				}
+				defer out.Close()
+				go func() { io.Copy(out, in); out.(*net.UnixConn).CloseWrite() }()
+				io.Copy(in, out)
+			}()
+		}
+	}()
+	return nil
 }
 
 // Remove clears away the containers of the runs that match. Their processes should be dead already;

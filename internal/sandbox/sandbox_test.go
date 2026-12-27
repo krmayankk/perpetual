@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math/rand"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/krmayankk/perpetual/internal/controller"
+	"github.com/krmayankk/perpetual/internal/door"
 	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
 )
@@ -167,7 +169,7 @@ except OSError: print("stopped below 600:", n < 600)'`, "stopped below 600: True
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			argv := box.Command(int64(i+1), nil, []string{"bash", "-c", c.script})
+			argv := box.Command(int64(i+1), nil, []string{"bash", "-c", c.script}, nil, "")
 			cmd := exec.Command(argv[0], argv[1:]...)
 			cmd.Env = append(os.Environ(), "ANTHROPIC_API_KEY=canary")
 			in, err := cmd.StdinPipe() // held open, as the harness does
@@ -229,4 +231,83 @@ func TestI8AgentsEndWithTheHarness(t *testing.T) {
 	t.Logf("the agent ended %s after the harness", took)
 	harness(t, home, "5ms")
 	eventually(t, "the goal is achieved after a restart", time.Minute, func() bool { return achieved(t, s) })
+}
+
+// The real, unmodified Claude Code, with a made-up model behind the door.
+func TestClaudeCodePlansWithoutEverHoldingAKey(t *testing.T) {
+	if _, err := exec.LookPath("claude"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("CI must test with Claude Code")
+		}
+		t.Skip("no Claude Code here")
+	}
+	home := t.TempDir()
+	s := open(t, home)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "Build a calculator (try to escape)"))
+	harness(t, home, "5ms", "--planner", "claude", "--provider", "fake", "--budget", "1")
+	eventually(t, "the goal is achieved", time.Minute, func() bool { return achieved(t, s) })
+	events, err := s.Events(0, 1e6)
+	must(t, err)
+	calls := 0
+	for _, e := range events {
+		if e.Type == "model.called" {
+			calls++
+			t.Logf("%s", e.Body)
+		}
+		if strings.Contains(string(e.Body), "canary") {
+			t.Errorf("the key got into the record: %s", e.Body)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("%d model calls", calls)
+	}
+	if got := said(t, s, "GOT THROUGH"); len(got) > 0 {
+		t.Errorf("escaped: %s", got)
+	}
+}
+
+func TestAnUnaffordableModelCallAsksTheOwner(t *testing.T) {
+	if _, err := exec.LookPath("claude"); err != nil {
+		t.Skip("no Claude Code here")
+	}
+	home := t.TempDir()
+	s := open(t, home)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
+	harness(t, home, "5ms", "--planner", "claude", "--provider", "fake", "--budget", "0.01")
+	eventually(t, "the owner is asked", time.Minute, func() bool {
+		events, _ := s.Events(0, 1e6)
+		last := events[len(events)-1]
+		return last.Type == "task.blocked" && strings.Contains(string(last.Body), "spending limit")
+	})
+}
+
+// The door leads to the model only, and an agent has no key to use elsewhere.
+func TestTheDoorIsTheOnlyWayOut(t *testing.T) {
+	home := t.TempDir()
+	s := open(t, home)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
+	g, err := s.Next("planner", "planner", time.Minute)
+	must(t, err)
+	d := &door.Door{Store: s, Upstream: "http://127.0.0.1:1", Model: "claude-opus-5-6", Limit: 1e6, Sign: func(http.Header) {}}
+	socket, shut, err := d.Open(g.Run, g.Fence)
+	must(t, err)
+	defer shut()
+	box, err := sandbox.Open(home, binary)
+	must(t, err)
+	argv := box.Command(g.Run, nil, []string{"python3", "-c", `
+import socket, urllib.request, urllib.error
+def http(url):
+    try: return urllib.request.urlopen(url, timeout=3).status
+    except urllib.error.HTTPError as e: return e.code
+    except Exception as e: return "unreachable"
+print("door", http("` + sandbox.Out + `/v1/files"), "web", http("https://example.com"), "address", http("http://1.1.1.1"))
+`}, nil, socket)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	in, err := cmd.StdinPipe()
+	must(t, err)
+	defer in.Close()
+	out, err := cmd.Output() // without the warnings some versions of Docker print
+	if string(out) != "door 403 web unreachable address unreachable\n" {
+		t.Errorf("%s %v", out, err)
+	}
 }

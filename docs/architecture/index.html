@@ -124,7 +124,7 @@
   <div class="wide"><table>
     <tr><th>An agent might</th><th>What stops it</th></tr>
     <tr><td>Read your files or keys</td><td>None of them are in the container. Its environment holds only what the harness puts there</td></tr>
-    <tr><td>Send something out, or fetch something harmful</td><td>There is no network</td></tr>
+    <tr><td>Send something out, or fetch something harmful</td><td>There is no network. An agent with a model gets one door, described next</td></tr>
     <tr><td>Become an administrator</td><td>It has no special rights, and the kernel refuses to grant any</td></tr>
     <tr><td>Change the system or the harness</td><td>Everything is read-only, except scratch space in memory</td></tr>
     <tr><td>Use up the computer</td><td>Limits: 2 GB of memory, 2 processors, 512 processes</td></tr>
@@ -137,9 +137,33 @@
   <ul>
     <li>It is a container and not a virtual machine. It shares the computer's kernel, so a flaw in the kernel could let code out.</li>
     <li>Docker itself runs as an administrator here. The agents do not.</li>
-    <li>A real model needs to reach its provider, and nothing here can yet. That opening has to be narrow, and comes with the first real agent.</li>
   </ul>
   <p class="code">Try it: put <code>(try to escape)</code> in a goal. In the code: <code>internal/sandbox/</code>.</p>
+</section>
+
+<section id="door" data-title="The door to a model">
+  <h2>The door to a model</h2>
+  <p>A real agent has to reach its model. It gets one door, which leads there and nowhere else. The door is run by the harness, outside the sandbox, so the agent never holds the key and cannot change the rules.</p>
+  <figure id="fig-door"></figure>
+  <h3>Why the door reads every request</h3>
+  <p>A provider can do more than answer. It can search the web, or fetch an address for you. An agent could use that to get around having no network. So the door knows a short list of things a request may contain, and refuses everything else, including features that do not exist yet.</p>
+  <h3>Why money is set aside first</h3>
+  <p>The real cost is known only after the answer. If we counted then, ten agents asking at once could all slip under the limit together. So the door first sets aside the most a request could cost, and puts back the rest afterwards.</p>
+  <div class="wide"><table>
+    <tr><th>If</th><th>Then</th></tr>
+    <tr><td>The request could go over your limit</td><td>It is not sent, and in the end you are asked</td></tr>
+    <tr><td>You press stop</td><td>That run cannot spend any more</td></tr>
+    <tr><td>We crash before the answer arrives</td><td>The full amount stays counted</td></tr>
+  </table></div>
+  <h3>What it does not do</h3>
+  <ul>
+    <li>The provider still sees whatever the agent sends it. The door limits where data goes, not what is in it.</li>
+    <li>Costs use list prices written in the code. Your bill is the truth.</li>
+    <li>It works with an API key. A Claude subscription is not supported: Anthropic's terms do not clearly allow a program to hold that login for an agent.</li>
+  </ul>
+  <h3>Which agents are real</h3>
+  <p>Only the planner. It is your own Claude Code, unchanged, with no tools: it reads the goal and answers with a list of tasks. A worker needs files to work on, which comes next.</p>
+  <p class="code">In the code: <code>internal/door/</code> and <code>internal/claude/</code>.</p>
 </section>
 
 <section id="history" data-title="What was added when">
@@ -154,8 +178,9 @@
     <tr><td>6</td><td>Crash recovery, proven with random crashes, and no process left behind</td></tr>
     <tr><td>7 and 8</td><td>These pages</td></tr>
     <tr><td>9</td><td>The sandbox: every agent in a container of its own</td></tr>
+    <tr><td>10</td><td>The door to a model, a spending limit, and Claude Code as the planner</td></tr>
   </table></div>
-  <p><b>Not built yet:</b> a real model, a budget, signed evidence, merging and deploying. The agents are scripted, so their words and results are made up. <code>PLAN.md</code> has the full design.</p>
+  <p><b>Not built yet:</b> real workers and verifiers, signed evidence, merging and deploying. The agents are scripted, so their words and results are made up. <code>PLAN.md</code> has the full design.</p>
 </section>
 </main>
 
@@ -266,6 +291,14 @@ figure("fig-sandbox", "What is inside, and what is not.", 880, 340, [
   edge("x", "M590 209 H630", [639, 209, "r"], null, "bad"), group("edge bad", "x", svg("text", {x: 676, y: 217, "text-anchor": "middle", style: "font-size:24px"}, "✗")),
 ], [["ctl in first", "The harness starts a container, and hands the brief to its first process."], ["pass agent", "The first process starts the agent and passes the brief on. It stays, holding the line to the harness."], ["work scratch", "The agent can build and test in scratch space, with several languages at hand."],
   ["agent x files net sys", "Your files, the network and other programs are not blocked by a rule it could argue with. They are not there."], ["out ctl", "Its reports are the only thing that comes out, and the controller checks each one."], ["first", "End the first process, and the kernel ends everything in the container."]]);
+
+figure("fig-door", "How a question reaches the model.", 880, 330, [
+  svg("rect", {x: 20, y: 30, width: 230, height: 190, rx: 12, fill: "none", stroke: "var(--accent)", "stroke-width": 2, "stroke-dasharray": "7 5"}), svg("text", {x: 135, y: 56, "text-anchor": "middle", fill: "var(--accent)"}, "sandbox, no network"),
+  box("agent", 50, 90, 170, 76, "Claude Code", "has no key"), box("door", 370, 90, 170, 76, "Door", "checks, adds the key"), box("model", 690, 90, 170, 76, "Model provider"), box("store", 370, 250, 170, 60, "Store", "what is spent"),
+  edge("ask", "M220 110 H361", [370, 110, "r"], [304, 102, "question"]), edge("send", "M540 110 H681", [690, 110, "r"], [616, 102, "with the key"]), edge("back", "M690 146 H549", [540, 146, "l"], [616, 166, "answer"]), edge("reply", "M370 146 H229", [220, 146, "l"], [304, 166, "answer"]),
+  edge("hold", "M430 166 V241", [430, 250, "d"], [420, 212, "set aside", "end"]), edge("settle", "M480 166 V241", [480, 250, "d"], [490, 212, "real cost"]),
+], [["agent ask door", "Claude Code asks its model a question. The door is the only thing it can reach."], ["door", "Is it the agreed model, and does the request contain only what we know to be safe?"], ["door hold store", "The most this could cost is set aside. If that would go over your limit, it stops here."],
+  ["door send model", "The door adds the key and sends it on."], ["model back door reply agent", "The answer flows back as it is written."], ["door settle store", "The real cost replaces what was set aside, and shows on the live page."]]);
 
 figure("fig-crash", "What a restart does.", 880, 150, [
   box("die", 10, 40, 140, 70, "The harness dies"), box("kids", 192, 40, 140, 70, "Its agents end\nwith it"), box("up", 374, 40, 140, 70, "It is started\nagain"), box("sweep", 556, 40, 140, 70, "End what those\nagents left"), box("back", 738, 40, 132, 70, "Put their tasks\nback"),

@@ -1,7 +1,7 @@
 # Gap report: what exists, and how far it is from the plan
 
-2026-12-27. The Go core runs a scripted planner, two workers and a verifier. The first experiment, in Python, still
-holds the sandbox, the spending cap and a Claude adapter that has only run against a local fake of the API.
+2026-12-27. The Go core runs a scripted planner, two workers and a verifier. Claude Code can
+be the planner, and has only run against a made-up model.
 
 ## By milestone
 
@@ -23,11 +23,11 @@ holds the sandbox, the spending cap and a Claude adapter that has only run again
 | I4 No proof, no merge | Not built. There is no merge |
 | I5 Separation | Partly. Only a verifier can pass a task, in its own process and without the worker's reasoning. The checks are scripted |
 | I6 Stop wins | **Holds.** Tested with a frozen harness, agents that ignore signals, a program that hides in the sandbox, and kills while a container is starting |
-| I7 Bounded spend | Python only, per day. The Go core cannot spend yet |
+| I7 Bounded spend | **Holds** in total. The most a call could cost is set aside before it is sent. No limit per goal or day yet |
 | I8 Crash safety | **Holds** for processes that die at random moments, over 1,000 crashes. Not tested with power loss |
 | I9 Attributable | Partly. Events name the run and model, with no bundle or evidence |
 | I10 Neutral core | Holds. The Go core knows only a command to start and JSON lines |
-| I11 Secrets stay out | Holds, and tested: agents run without our files, environment or network. A real agent will need a narrow way out |
+| I11 Secrets stay out | **Holds**, and tested: agents run without our files, environment or network. The model key is added outside the sandbox |
 | I12 No deploy without a way back | Not built. There is no deploy |
 | I13 An honest way out | **Holds** for the mechanism, tested in every role. Whether models use it needs evals |
 

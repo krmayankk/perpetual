@@ -121,7 +121,7 @@ const whoSpan = who => { const s = el("span", "who", name(who)); s.style.setProp
 
 // --- What has happened. Everything on the page is worked out from this list of events. ---
 const events = [], byID = {}, goals = new Map, tasks = new Map, runs = new Map, roleOf = {};
-let team = [], halted = false, chosen = 0, tab = "team", drawer = null, who = new Set, onlyTask = 0;
+let team = [], spent = 0, halted = false, chosen = 0, tab = "team", drawer = null, who = new Set, onlyTask = 0;
 
 function apply(e) {
   events.push(e); byID[e.id] = e;
@@ -138,6 +138,7 @@ function apply(e) {
       runs.set(e.run, {id: e.run, agent: e.to, task: e.task, goal: e.goal, state: "running", at: e.at, brief: b.brief, says: ""});
       task.state = b.brief.role === "verifier" ? "verifying" : "leased"; break;
     case "progress": run.says = b.text; break;
+    case "model.called": run.cost = (run.cost || 0) + b.micros; spent += b.micros; break;
     case "run.ended": run.state = b.state; run.why = b.why; break;
     case "plan": case "task.verified": task.state = "verified"; break;
     case "handoff": task.state = "submitted"; break;
@@ -149,11 +150,15 @@ function apply(e) {
 }
 const waitingFor = t => (t.after || []).filter(id => tasks.get(id)?.state !== "verified").map(id => tasks.get(id).title);
 
+const money = micros => "$" + (micros / 1e6).toFixed(micros && micros < 1e4 ? 4 : 2);
+const reach = a => !a?.sandbox ? "An ordinary process, with no sandbox" : "Its own container: none of your files or keys, no extra rights, " + (a.door ? `and one way out, to ${a.door.free ? "a made-up model" : a.door.model}` : "no network");
+
 // --- The same events in plain words. ---
 function words(e) {
   const b = e.body, title = tasks.get(e.task)?.title;
   switch (e.type) {
     case "goal.added": case "progress": return b.text;
+    case "model.called": return b.note ? `Model call: ${b.note} (${money(b.micros)})` : `Asked ${b.model}: ${(b.input + b.cache_write + b.cache_read).toLocaleString()} tokens in, ${b.output.toLocaleString()} out, ${money(b.micros)}`;
     case "note": return "Note: " + b.text;
     case "answer": return "Answer: " + b.text;
     case "stuck": return `I'm stuck. ${b.text} ${b.need}`;
@@ -331,11 +336,11 @@ function drawState(view) {
   view.append(el("p", "dim small", "The harness's own tables, read from its database now."));
   if (!loading) { loading = true; fetch("/state").then(r => r.json()).then(t => { loading = false; const changed = JSON.stringify(t) !== JSON.stringify(tables); tables = t; if (changed && tab === "state") draw(); }).catch(() => { loading = false; }); }
   const names = {tasks: ["Tasks and leases", "A lease says who holds a task. The fence goes up each time it changes hands, so a former holder's result is refused."],
-    runs: ["Runs", "One agent process, given one task."], inbox: ["Inbox", "Requests already handled. The same request arriving twice changes nothing."]};
+    runs: ["Runs", "One agent process, given one task."], spending: ["Spending", "One line per model call. The most it could cost is set aside before it is sent."], inbox: ["Inbox", "Requests already handled. The same request arriving twice changes nothing."]};
   for (const [k, [title, why]] of Object.entries(names)) {
     view.append(el("h2", "", title), el("p", "dim small", why));
     const list = tables?.[k] || []; if (!list.length) { view.append(el("p", "dim", "Empty")); continue; }
-    const cols = {tasks: ["id", "goal", "title", "state", "holder", "lease_seconds", "fence", "strikes", "waiting_for"], runs: ["id", "task", "agent", "role", "state", "fence", "pid"], inbox: ["source", "request", "type", "seq"]}[k];
+    const cols = {tasks: ["id", "goal", "title", "state", "holder", "lease_seconds", "fence", "strikes", "waiting_for"], runs: ["id", "task", "agent", "role", "state", "fence", "pid"], spending: ["id", "run", "agent", "cost", "amount"], inbox: ["source", "request", "type", "seq"]}[k];
     view.append(rows(cols.map(c => c.replace("_", " ")), list.map(r => el("tr", "", "", ...cols.map(c => el("td", "", r[c] ?? ""))))));
   }
 }
@@ -366,7 +371,7 @@ function drawDrawer() {
     out.push(el("h2", "", "", whoSpan(a)));
     if (!r) out.push(el("p", "dim", "It hasn't been given anything yet."));
     else {
-      out.push(facts([["Run", r.id], ["Status", r.state === "running" ? "Working" : r.state], ["Why it ended", r.why], ["Runs in", team.find(x => x.name === a)?.sandbox ? "Its own container: no network, none of your files or keys, no extra rights" : "An ordinary process, with no sandbox"], ["Doing now", r.state === "running" && r.says]]),
+      out.push(facts([["Run", r.id], ["Status", r.state === "running" ? "Working" : r.state], ["Why it ended", r.why], ["Runs in", reach(team.find(x => x.name === a))], ["Cost", r.cost && money(r.cost)], ["Doing now", r.state === "running" && r.says]]),
         el("h2", "", "What it was told"), facts([["Goal", r.brief.goal], ["Task", r.brief.task], ["Prove that", r.brief.proof], ["Attempt", r.brief.attempt], ["Last time", r.brief.finding], ["Your notes", r.brief.notes?.join("\n")], ["Rules", r.brief.rules]]),
         el("h2", "", "What was said"), ...messages(events.filter(e => e.run === r.id)));
       const past = [...runs.values()].filter(x => x.agent === a && x.id !== r.id).reverse();
@@ -392,9 +397,13 @@ function drawNeeds() {
 }
 
 // --- Frame ---
+function spending() {
+  const door = team.find(a => a.door)?.door;
+  return !door ? "all scripted, " + money(spent) : door.free ? `${money(spent)} of made-up money used` : `${money(spent)} of ${money(door.limit)} used`;
+}
 function draw() {
   const busy = [...runs.values()].filter(r => r.state === "running").length, stuck = [...tasks.values()].filter(t => t.state === "blocked").length;
-  $("sum").textContent = `${busy} of ${team.length} agents working, scripted, ${team.some(a => a.sandbox) ? "each in its own sandbox" : "not sandboxed"}, $0.00` + (stuck ? `, ${stuck} waiting for you` : "");
+  $("sum").textContent = `${busy} of ${team.length} agents working, ${team.some(a => a.sandbox) ? "each in its own sandbox" : "not sandboxed"}, ${spending()}` + (stuck ? `, ${stuck} waiting for you` : "");
   $("kill").textContent = halted ? "Let work in again" : "Stop everything"; $("kill").className = halted ? "primary" : "stop";
   $("banner").textContent = halted ? "Everything is stopped. New goals are refused until you let work in again." : "";
   const active = goals.get(chosen)?.state === "active"; $("note").disabled = $("stopgoal").disabled = !active;

@@ -9,12 +9,15 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
 	"time"
 
+	"github.com/krmayankk/perpetual/internal/claude"
 	"github.com/krmayankk/perpetual/internal/controller"
+	"github.com/krmayankk/perpetual/internal/door"
 	"github.com/krmayankk/perpetual/internal/fake"
 	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
@@ -24,6 +27,9 @@ import (
 const usage = `Usage:
   perpetual serve [--port 8421]     start the harness and the live page. Agents run in a sandbox,
                                     which needs Docker. --sandbox=false turns it off
+    --planner claude --budget 2     let your own Claude Code do the planning, for at most $2 in all.
+                                    Put the API key in ANTHROPIC_API_KEY. It never enters the sandbox
+    --provider fake                 with the above: a made-up model that is free
   perpetual kill [goal number]      stop everything, or one goal, even if the harness is stuck
   perpetual release                 let new goals in again after stopping everything
 
@@ -45,7 +51,7 @@ func run(args []string) error {
 	home := os.Getenv("PERPETUAL_HOME")
 	if home == "" {
 		user, err := os.UserHomeDir()
-		if err != nil && args[0] != "fake-agent" && args[0] != "inside" {
+		if err != nil && args[0] != "fake-agent" && args[0] != "claude-agent" && args[0] != "inside" {
 			return err
 		}
 		home = filepath.Join(user, ".perpetual")
@@ -60,6 +66,8 @@ func run(args []string) error {
 			return err
 		}
 		return fake.Run(os.Stdin, os.Stdout, pace)
+	case "claude-agent":
+		return claude.Run(os.Stdin, os.Stdout, args[1])
 	case "inside":
 		return sandbox.Inside(args[1:])
 	case "kill":
@@ -104,6 +112,10 @@ func serve(home string, args []string) error {
 	port := flags.Int("port", 8421, "port for the live page")
 	pace := flags.Duration("pace", 1500*time.Millisecond, "how long each step of the scripted agents takes")
 	sandboxed := flags.Bool("sandbox", true, "run each agent in a container of its own")
+	planner := flags.String("planner", "scripted", "scripted or claude")
+	model := flags.String("model", "claude-opus-5-6", "the model that Claude Code uses")
+	provider := flags.String("provider", "https://api.anthropic.com", "where the model is, or fake")
+	budget := flags.Float64("budget", 0, "dollars that may be spent in all, counting earlier runs with the same data")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -136,6 +148,18 @@ func serve(home string, args []string) error {
 	for _, a := range [][2]string{{"planner", "planner"}, {"worker-1", "worker"}, {"worker-2", "worker"}, {"verifier", "verifier"}} {
 		team = append(team, controller.Agent{Name: a[0], Role: a[1], Command: command, Sandbox: box})
 	}
+	about := fmt.Sprintf("scripted agents, %s: free, and they always build a calculator", where)
+	if *planner == "claude" {
+		d := &door.Door{Store: s, Upstream: *provider, Model: *model, Limit: int64(*budget * 1e6)}
+		if about, err = realPlanner(&team[0], d, box); err != nil {
+			return err
+		}
+		if d.Upstream == *provider {
+			team = team[:1] // the scripted workers can only build the calculator
+		}
+	} else if *planner != "scripted" {
+		return fmt.Errorf("the planner is scripted or claude, not %q", *planner)
+	}
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
 	if err != nil {
 		return err
@@ -144,11 +168,47 @@ func serve(home string, args []string) error {
 	server := &http.Server{Handler: web.Handler(s, team, *port), ReadHeaderTimeout: 5 * time.Second}
 	go server.Serve(listener)
 	defer server.Close()
-	fmt.Printf("Open http://127.0.0.1:%d  (scripted agents, %s: free, and they always build a calculator)\n", *port, where)
+	fmt.Printf("Open http://127.0.0.1:%d  (%s)\n", *port, about)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	c := &controller.Controller{Store: s, Team: team, Env: []string{"PERPETUAL_PACE=" + pace.String()},
 		Lease: 15 * time.Second, MaxRun: 45 * time.Minute, Tick: 50 * time.Millisecond}
 	return c.Run(ctx)
+}
+
+// realPlanner puts Claude Code in the planner's place, with a door to its model.
+func realPlanner(a *controller.Agent, d *door.Door, box *sandbox.Sandbox) (about string, err error) {
+	if box == nil {
+		return "", errors.New("a real model runs in the sandbox or not at all")
+	}
+	if _, ok := door.Prices[d.Model]; !ok {
+		return "", fmt.Errorf("the price of %q is not known, so its spending cannot be limited", d.Model)
+	}
+	if d.Limit <= 0 {
+		return "", errors.New("say how much may be spent, for example --budget 2")
+	}
+	path, err := exec.LookPath("claude")
+	if err == nil {
+		path, err = filepath.EvalSymlinks(path)
+	}
+	if err != nil {
+		return "", fmt.Errorf("Claude Code is not installed: %w", err)
+	}
+	about = fmt.Sprintf("Claude Code plans with %s, for at most $%.2f in all. Nothing builds the plan yet", d.Model, float64(d.Limit)/1e6)
+	d.Sign = func(h http.Header) { h.Set("X-Api-Key", os.Getenv("ANTHROPIC_API_KEY")) }
+	if d.Upstream == "fake" {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return "", err
+		}
+		go http.Serve(l, fake.Provider(nil))
+		d.Upstream, d.Sign = "http://"+l.Addr().String(), func(http.Header) {}
+		d.Free = true
+		about = "the real Claude Code plans, with a made-up model: free, and it always plans a calculator"
+	} else if os.Getenv("ANTHROPIC_API_KEY") == "" {
+		return "", errors.New("put your API key in ANTHROPIC_API_KEY, or try --provider fake")
+	}
+	a.Command, a.Show, a.Door = []string{sandbox.Binary, "claude-agent", d.Model}, map[string]string{path: claude.Program}, d
+	return about, nil
 }

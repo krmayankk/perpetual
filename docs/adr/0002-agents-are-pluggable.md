@@ -24,4 +24,10 @@ unmodified Claude Code, and point products built on the SDK to API keys.
 
 **Rejected: only our own loop.** Existing agents are maintained by others and work with a subscription.
 
+**Subscriptions, checked again on 2026-12-27.** The harness adds an API key outside the sandbox, which Anthropic
+[recommends](https://code.claude.com/docs/en/agent-sdk/secure-deployment.md). It does not do so for a subscription:
+the [terms](https://code.claude.com/docs/en/legal-and-compliance) say developers may not "collect, store, or
+intermediate" those logins, and do not say whether a tool you run for yourself is different. Until that is clear,
+Claude Code here works with an API key only.
+
 **Cost.** Several adapters to keep working. The conformance suite is what keeps that honest.
