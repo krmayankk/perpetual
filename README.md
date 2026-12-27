@@ -7,7 +7,8 @@ builds, verifies and keeps going until each goal is proven, stopped or needs you
 live page. The agents are scripted: their words and results are made up, and no model has run yet. The handoffs,
 leases, rejections and kills are real.
 
-- [`docs/architecture/`](docs/architecture/): how it works today, in pictures, one layer at a time
+- How it works, in pictures you can step through: "How it works" on the live page, or open
+  [`docs/architecture/index.html`](docs/architecture/index.html) in a browser
 - [`PLAN.md`](PLAN.md): the design, its rules and the order of work
 - [`docs/GAP.md`](docs/GAP.md): what exists today against that design
 - [`PRIOR_ART.md`](PRIOR_ART.md): what we learned from pstack, Gas Town and others
