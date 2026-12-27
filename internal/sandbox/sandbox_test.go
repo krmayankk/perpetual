@@ -306,8 +306,8 @@ print("door", http("` + sandbox.Out + `/v1/files"), "web", http("https://example
 	in, err := cmd.StdinPipe()
 	must(t, err)
 	defer in.Close()
-	out, _ := cmd.CombinedOutput()
+	out, err := cmd.Output() // without the warnings some versions of Docker print
 	if string(out) != "door 403 web unreachable address unreachable\n" {
-		t.Errorf("%s", out)
+		t.Errorf("%s %v", out, err)
 	}
 }
