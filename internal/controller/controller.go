@@ -219,6 +219,9 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 	if why == "" {
 		return // it gave its result
 	}
+	// Its last words may still be on their way. They are all here once it has ended.
+	p.kill()
+	cmd.Wait()
 	if s := stderr.String(); s != "" {
 		why += ": " + s
 	}
