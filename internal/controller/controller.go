@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/krmayankk/perpetual/internal/door"
 	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
 )
@@ -28,10 +29,12 @@ import (
 // Agent is one place in the team. Its command is started afresh for every run: it reads one
 // brief from stdin as a line of JSON, and writes reports to stdout, one JSON object per line.
 type Agent struct {
-	Name    string           `json:"name"`
-	Role    string           `json:"role"`
-	Command []string         `json:"-"`
-	Sandbox *sandbox.Sandbox `json:"sandbox"` // nil runs it as an ordinary process: scripted agents only
+	Name    string            `json:"name"`
+	Role    string            `json:"role"`
+	Command []string          `json:"-"`
+	Sandbox *sandbox.Sandbox  `json:"sandbox"` // nil runs it as an ordinary process: scripted agents only
+	Show    map[string]string `json:"-"`       // files it may read, and where it sees them
+	Door    *door.Door        `json:"door"`    // its way to a model, or nil
 }
 
 type Controller struct {
@@ -143,7 +146,18 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 	mark, command := tag(c.Store)+strconv.FormatInt(g.Run, 10), a.Command
 	env := append(slices.Clone(c.Env), mark)
 	if a.Sandbox != nil {
-		command = a.Sandbox.Command(g.Run, env, a.Command)
+		socket := ""
+		if a.Door != nil {
+			var shut func()
+			var err error
+			if socket, shut, err = a.Door.Open(g.Run, g.Fence); err != nil {
+				close(started)
+				c.Store.Fail(g.Run, "failed", err.Error())
+				return
+			}
+			defer shut()
+		}
+		command = a.Sandbox.Command(g.Run, env, a.Command, a.Show, socket)
 		env = append(os.Environ(), mark) // for the docker command itself, not for what runs inside
 	}
 	cmd := exec.Command(command[0], command[1:]...)
