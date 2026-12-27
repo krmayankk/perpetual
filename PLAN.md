@@ -273,6 +273,16 @@ The human talks to one place, the orchestrator, in plain language or with the co
 
 **Live view.** It arrives with the first milestone and grows with each one: anything the harness can do, a person can watch. Opening a run shows what that agent is doing now, what it was told, what it has produced, and whose work it is using. The product being built can be tried from the page. Nothing is staged: every item on screen comes from a recorded event.
 
+**Looking inside.** A person MUST be able to answer any question about the harness from the page, without a terminal or a database client:
+
+- *Conversation:* who said what to whom, in plain words, live. Filter by agent, goal, task or type.
+- *Agent:* its brief, what it is doing now, its handoffs, its cost, and the exact input and output of each model call.
+- *Record:* every event, with its raw content and what caused it. Selecting an item anywhere on the page leads to its event.
+- *State:* tasks, lease holders, inbox and outbox, and why anything is waiting.
+- *Replay:* move back through time and see the page as it was.
+
+Secrets are redacted before storage, so nothing here needs hiding.
+
 One lane per run, grouped by goal, showing: task outcome, current step, time since last *evidence* (not last output), checks passed and failing, spend against budget, and controls. Status is computed from recorded facts and never stored. The top of the page lists only what needs the human; each item says what it is, why it matters, a recommendation and the choices. "Busy" and "making progress" MUST look different.
 
 **No-progress rule.** A run that produces no new passing check, no smaller failure and no recorded finding for 15 minutes is stopped and replanned.
@@ -546,7 +556,7 @@ Each milestone ships as small pull requests. Each pull request MUST add somethin
 
 | Pull request | You can see | Number |
 | --- | --- | --- |
-| Go core: tasks, leases, kill, live view | Fake agents working, and stopping | Everything ends within 5 seconds of a kill |
+| Go core: tasks, leases, inbox, kill, live view | Fake planner, worker and verifier handing work over; their conversation and the full record, on the page | Everything ends within 5 seconds of a kill; every event can be reached from the page |
 | Crash recovery | Kill the daemon, watch it resume | 1,000 random crashes, no accepted work lost |
 | Claude Code worker in a sandbox | A first real task | Usage per task |
 | Separate verifier | A bad change being rejected | 10 of 10 planted bad changes caught |
