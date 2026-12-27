@@ -86,7 +86,9 @@ class Engine:
                 raise RuntimeError("the agent stopped working without finishing")
             if not calls:
                 self.store.record(run, "engine", "builder", "nudge",
-                                  text="Keep going. If the goal is met, call `finish`.")
+                                  text="You replied without using a tool. If work remains, take the next safe step "
+                                       "towards the goal. If the goal is met, call `finish`. If you cannot meet it "
+                                       "safely and honestly, call `stuck`.")
 
     def _think(self, run: int):
         """One model call. Returns None if it failed and may be retried."""
@@ -134,6 +136,10 @@ class Engine:
         if problem := agent.invalid(name, args):
             self._result(run, call, False, problem)
             return False
+        if name == "stuck":
+            self.store.record(run, "engine", "you", "run.failed",
+                              reason=f"The builder stopped and needs you. {args['reason']} {args['need']}")
+            return True
         if name == "finish" and given_check:
             args = {**args, "check": given_check}    # the owner's check always wins
         action = {
