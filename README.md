@@ -1,13 +1,18 @@
 # perpetual
 
-Give it a goal and a way to check it. It works out everything else, and you watch it happen.
+An always-on harness for software engineering agents. Give it goals and the checks that define done. It plans,
+builds, verifies and keeps going until each goal is proven, stopped or out of budget.
 
-**Status: step 1 of 7.** One agent works on one goal at a time, live in your browser, with a
-spending cap and a kill switch. It does not yet resume after a crash, check its work with a
-second agent, or find its own next task. [`PLAN.md`](PLAN.md) says what comes next.
+**Status: early.** What runs today is an experiment in Python: one agent, one goal at a time, a kill switch, a
+spending cap and a live page. It has only run with a scripted stand-in for the model. The core is about to be
+rebuilt in Go to the design below.
 
-**Not yet proven:** it has only run with a scripted stand-in for the model. The Claude adapter is
-tested against a local fake of the API, not the real one.
+- [`PLAN.md`](PLAN.md): the design, its rules and the order of work
+- [`docs/GAP.md`](docs/GAP.md): what exists today against that design
+- [`PRIOR_ART.md`](PRIOR_ART.md): what we learned from pstack, Gas Town and others
+- [`docs/adr/`](docs/adr/): decisions, and what we turned down
+
+The rest of this page describes the experiment.
 
 ## Try it, free
 
@@ -56,7 +61,7 @@ already in flight is dropped, but may still be billed, so the budget counts it i
 3. **The engine is ordinary code.** The agent decides what to build. It does not decide whether it
    may spend, whether it is finished, or whether it has been stopped.
 4. **"Done" is a command that succeeds.** The engine runs it, not the agent. Yours is used if you
-   gave one. Otherwise the agent chooses, which is weak evidence until step 3 adds a verifier.
+   gave one. Otherwise the agent chooses, which is weak evidence until a separate verifier exists.
 
 ### Why trust the gate
 
