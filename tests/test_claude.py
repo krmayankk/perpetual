@@ -112,6 +112,7 @@ class ClaudeTest(unittest.TestCase):
         t.start()
         while not self.claude._stream:
             time.sleep(0.01)
+        time.sleep(0.5)    # let the reader block on the silent connection
         self.claude.cancel()
         t.join(5)
         self.assertFalse(t.is_alive())
