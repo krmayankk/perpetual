@@ -163,7 +163,7 @@ func TestI6StubbornAgentsAndTheirChildrenEnd(t *testing.T) {
 func TestI6KillWorksWhenTheHarnessIsStuck(t *testing.T) {
 	home := t.TempDir()
 	env := append(os.Environ(), "PERPETUAL_HOME="+home)
-	serve := exec.Command(binary, "serve", "--port", "0", "--pace", "30s")
+	serve := exec.Command(binary, "serve", "--sandbox=false", "--port", "0", "--pace", "30s")
 	serve.Env = env
 	must(t, serve.Start())
 	defer func() { serve.Process.Kill(); serve.Wait() }()
@@ -237,7 +237,7 @@ func TestAgentsInheritNothing(t *testing.T) {
 func TestRestartPutsTheTaskBack(t *testing.T) {
 	home := t.TempDir()
 	env := append(os.Environ(), "PERPETUAL_HOME="+home)
-	serve := exec.Command(binary, "serve", "--port", "0", "--pace", "30s")
+	serve := exec.Command(binary, "serve", "--sandbox=false", "--port", "0", "--pace", "30s")
 	serve.Env = env
 	must(t, serve.Start())
 	s := open(t, home)
@@ -302,7 +302,7 @@ func TestHelperHarness(t *testing.T) {
 
 func TestThePageTakesCommandsOnlyFromItself(t *testing.T) {
 	home := t.TempDir()
-	serve := exec.Command(binary, "serve", "--port", "0", "--pace", "1ms")
+	serve := exec.Command(binary, "serve", "--sandbox=false", "--port", "0", "--pace", "1ms")
 	serve.Env = append(os.Environ(), "PERPETUAL_HOME="+home)
 	out, err := serve.StdoutPipe()
 	must(t, err)

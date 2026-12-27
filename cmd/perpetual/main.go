@@ -16,12 +16,14 @@ import (
 
 	"github.com/krmayankk/perpetual/internal/controller"
 	"github.com/krmayankk/perpetual/internal/fake"
+	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
 	"github.com/krmayankk/perpetual/internal/web"
 )
 
 const usage = `Usage:
-  perpetual serve [--port 8421]     start the harness and the live page
+  perpetual serve [--port 8421]     start the harness and the live page. Agents run in a sandbox,
+                                    which needs Docker. --sandbox=false turns it off
   perpetual kill [goal number]      stop everything, or one goal, even if the harness is stuck
   perpetual release                 let new goals in again after stopping everything
 
@@ -43,7 +45,7 @@ func run(args []string) error {
 	home := os.Getenv("PERPETUAL_HOME")
 	if home == "" {
 		user, err := os.UserHomeDir()
-		if err != nil && args[0] != "fake-agent" {
+		if err != nil && args[0] != "fake-agent" && args[0] != "inside" {
 			return err
 		}
 		home = filepath.Join(user, ".perpetual")
@@ -58,6 +60,8 @@ func run(args []string) error {
 			return err
 		}
 		return fake.Run(os.Stdin, os.Stdout, pace)
+	case "inside":
+		return sandbox.Inside(args[1:])
 	case "kill":
 		var goal int64
 		if len(args) > 1 && args[1] != "all" {
@@ -99,6 +103,7 @@ func serve(home string, args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	port := flags.Int("port", 8421, "port for the live page")
 	pace := flags.Duration("pace", 1500*time.Millisecond, "how long each step of the scripted agents takes")
+	sandboxed := flags.Bool("sandbox", true, "run each agent in a container of its own")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -119,9 +124,17 @@ func serve(home string, args []string) error {
 	if err != nil {
 		return err
 	}
+	command, where := []string{self, "fake-agent"}, "not sandboxed"
+	var box *sandbox.Sandbox
+	if *sandboxed {
+		if box, err = sandbox.Open(s.Home, self); err != nil {
+			return fmt.Errorf("%w\nThe scripted agents are harmless, so you can also run with --sandbox=false", err)
+		}
+		command, where = []string{sandbox.Binary, "fake-agent"}, "sandboxed"
+	}
 	var team []controller.Agent
 	for _, a := range [][2]string{{"planner", "planner"}, {"worker-1", "worker"}, {"worker-2", "worker"}, {"verifier", "verifier"}} {
-		team = append(team, controller.Agent{Name: a[0], Role: a[1], Command: []string{self, "fake-agent"}})
+		team = append(team, controller.Agent{Name: a[0], Role: a[1], Command: command, Sandbox: box})
 	}
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
 	if err != nil {
@@ -131,7 +144,7 @@ func serve(home string, args []string) error {
 	server := &http.Server{Handler: web.Handler(s, team, *port), ReadHeaderTimeout: 5 * time.Second}
 	go server.Serve(listener)
 	defer server.Close()
-	fmt.Printf("Open http://127.0.0.1:%d  (scripted agents: free, and they always build a calculator)\n", *port)
+	fmt.Printf("Open http://127.0.0.1:%d  (scripted agents, %s: free, and they always build a calculator)\n", *port, where)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
