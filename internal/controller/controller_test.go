@@ -1,0 +1,281 @@
+package controller_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/krmayankk/perpetual/internal/controller"
+	"github.com/krmayankk/perpetual/internal/store"
+)
+
+var binary string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "perpetual")
+	if err == nil {
+		binary = filepath.Join(dir, "perpetual")
+		var out []byte
+		if out, err = exec.Command("go", "build", "-o", binary, "../../cmd/perpetual").CombinedOutput(); err != nil {
+			err = fmt.Errorf("%w: %s", err, out)
+		}
+	}
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) time.Duration {
+	t.Helper()
+	began := time.Now()
+	for !ok() {
+		if time.Since(began) > 15*time.Second {
+			t.Fatal("never happened: ", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return time.Since(began)
+}
+
+func open(t *testing.T, home string) *store.Store {
+	t.Helper()
+	s, err := store.Open(home)
+	must(t, err)
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func count(t *testing.T, s *store.Store, kind string) (n int) {
+	t.Helper()
+	events, err := s.Events(0, 1e6)
+	must(t, err)
+	for _, e := range events {
+		if e.Type == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// start runs a controller in this process with the given team.
+func start(t *testing.T, s *store.Store, team []controller.Agent, change func(*controller.Controller)) {
+	c := &controller.Controller{Store: s, Team: team, Env: []string{"PERPETUAL_PACE=1ms", "PATH=/usr/bin:/bin"},
+		Lease: 5 * time.Second, MaxRun: time.Minute, Tick: 10 * time.Millisecond}
+	if change != nil {
+		change(c)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); c.Run(ctx) }()
+	t.Cleanup(func() { stop(); <-done })
+}
+
+func fakes() (team []controller.Agent) {
+	for _, a := range [][2]string{{"planner", "planner"}, {"worker-1", "worker"}, {"worker-2", "worker"}, {"verifier", "verifier"}} {
+		team = append(team, controller.Agent{Name: a[0], Role: a[1], Command: []string{binary, "fake-agent"}})
+	}
+	return team
+}
+
+func shell(script string) []controller.Agent {
+	return []controller.Agent{{Name: "planner", Role: "planner", Command: []string{"/bin/sh", "-c", script}}}
+}
+
+func groupAlive(pid int) bool { return syscall.Kill(-pid, 0) == nil }
+
+func TestTheTeamFinishesTwoGoals(t *testing.T) {
+	s := open(t, t.TempDir())
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "one"))
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "2"}, "two"))
+	start(t, s, fakes(), nil)
+	eventually(t, "both goals achieved", func() bool { return count(t, s, "goal.achieved") == 2 })
+	if n := count(t, s, "task.returned"); n != 2 {
+		t.Fatalf("%d rejections, want one per goal", n)
+	}
+}
+
+// I6: every process in scope ends within 5 seconds, even one that ignores requests to stop.
+func TestI6StubbornAgentsAndTheirChildrenEnd(t *testing.T) {
+	s := open(t, t.TempDir())
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
+	start(t, s, shell(`trap "" TERM INT HUP; sleep 60 & while :; do sleep 1; done`), nil)
+	var pid int
+	eventually(t, "the agent started", func() bool {
+		p, _ := s.Processes("running")
+		if len(p) == 1 {
+			pid = p[0].Pid
+		}
+		return pid != 0
+	})
+	must(t, s.Kill(store.Request{Source: "t", ID: "k"}, 0))
+	if took := eventually(t, "the whole group ended", func() bool { return !groupAlive(pid) }); took > 5*time.Second {
+		t.Fatal(took)
+	}
+}
+
+// I6: `perpetual kill` works when the harness is frozen solid.
+func TestI6KillWorksWhenTheHarnessIsStuck(t *testing.T) {
+	home := t.TempDir()
+	env := append(os.Environ(), "PERPETUAL_HOME="+home)
+	serve := exec.Command(binary, "serve", "--port", "0", "--pace", "30s")
+	serve.Env = env
+	must(t, serve.Start())
+	defer func() { serve.Process.Kill(); serve.Wait() }()
+	s := open(t, home)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
+	var pid int
+	eventually(t, "the agent started", func() bool {
+		p, _ := s.Processes("running")
+		if len(p) == 1 && count(t, s, "progress") > 0 {
+			pid = p[0].Pid
+		}
+		return pid != 0
+	})
+	must(t, serve.Process.Signal(syscall.SIGSTOP))
+	began := time.Now()
+	kill := exec.Command(binary, "kill")
+	kill.Env = env
+	if out, err := kill.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	// Its parent is frozen and cannot collect it, so "ended" means it is gone or a zombie.
+	eventually(t, "the agent ended", func() bool {
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		return err != nil || strings.Contains(string(raw), ") Z ")
+	})
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatal(took)
+	}
+	must(t, serve.Process.Signal(syscall.SIGCONT))
+}
+
+func TestAgentsThatMisbehaveFailTheirRun(t *testing.T) {
+	for name, c := range map[string]struct{ script, why string }{
+		"silent exit":   {`read b`, "without a result"},
+		"not a report":  {`read b; echo hello`, "not a report"},
+		"wrong role":    {`read b; echo '{"type":"verdict","pass":true}'`, "cannot send"},
+		"crash":         {`read b; echo "no disk" >&2; exit 3`, "no disk"},
+		"takes forever": {`read b; sleep 60`, "ran longer than"},
+		"no such thing": {``, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := open(t, t.TempDir())
+			must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
+			team := shell(c.script)
+			if c.script == "" {
+				team[0].Command, c.why = []string{"/no/such/program"}, "could not start"
+			}
+			start(t, s, team, func(c *controller.Controller) { c.MaxRun = 300 * time.Millisecond })
+			eventually(t, "a person is asked", func() bool { return count(t, s, "task.blocked") == 1 })
+			events, _ := s.Events(0, 1000)
+			if last := string(events[len(events)-1].Body); !strings.Contains(last, c.why) {
+				t.Fatalf("%q does not explain %q", last, c.why)
+			}
+		})
+	}
+}
+
+func TestAgentsInheritNothing(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "canary")
+	s := open(t, t.TempDir())
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
+	start(t, s, shell(`read b; env | grep ANTHROPIC >&2; exit 1`), nil)
+	eventually(t, "it failed", func() bool { return count(t, s, "task.blocked") == 1 })
+	events, _ := s.Events(0, 1000)
+	for _, e := range events {
+		if strings.Contains(string(e.Body), "canary") {
+			t.Fatal("an agent saw our environment")
+		}
+	}
+}
+
+func TestRestartPutsTheTaskBack(t *testing.T) {
+	home := t.TempDir()
+	env := append(os.Environ(), "PERPETUAL_HOME="+home)
+	serve := exec.Command(binary, "serve", "--port", "0", "--pace", "30s")
+	serve.Env = env
+	must(t, serve.Start())
+	s := open(t, home)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
+	eventually(t, "work started", func() bool { return count(t, s, "progress") > 0 })
+	left, _ := s.Processes("running")
+	must(t, serve.Process.Kill())
+	serve.Wait()
+	eventually(t, "the agent died with the harness", func() bool { return !groupAlive(left[0].Pid) })
+	start(t, s, fakes(), nil)
+	eventually(t, "the goal is achieved", func() bool { return count(t, s, "goal.achieved") == 1 })
+}
+
+func TestThePageTakesCommandsOnlyFromItself(t *testing.T) {
+	home := t.TempDir()
+	serve := exec.Command(binary, "serve", "--port", "0", "--pace", "1ms")
+	serve.Env = append(os.Environ(), "PERPETUAL_HOME="+home)
+	out, err := serve.StdoutPipe()
+	must(t, err)
+	must(t, serve.Start())
+	defer func() { serve.Process.Signal(os.Interrupt); serve.Wait() }()
+	buf := make([]byte, 200)
+	n, err := out.Read(buf)
+	must(t, err)
+	url := regexp.MustCompile(`http://[0-9.:]+`).FindString(string(buf[:n]))
+
+	send := func(body string, headers map[string]string) int {
+		req, _ := http.NewRequest("POST", url+"/command", strings.NewReader(body))
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		if h := headers["Host"]; h != "" {
+			req.Host = h
+		}
+		res, err := http.DefaultClient.Do(req)
+		must(t, err)
+		res.Body.Close()
+		return res.StatusCode
+	}
+	ours := map[string]string{"X-Perpetual": "1"}
+	goal := `{"id":"1","do":"goal","text":"g"}`
+	if got := send(goal, nil); got != 403 {
+		t.Error("another site could start a goal:", got)
+	}
+	if got := send(goal, map[string]string{"X-Perpetual": "1", "Host": "evil.example"}); got != 403 {
+		t.Error("a rebound name could start a goal:", got)
+	}
+	for range 2 { // the second is a repeat
+		if got := send(goal, ours); got != 200 {
+			t.Fatal(got)
+		}
+	}
+	s := open(t, home)
+	eventually(t, "the goal is achieved", func() bool { return count(t, s, "goal.achieved") == 1 })
+	if n := count(t, s, "goal.added"); n != 1 {
+		t.Fatalf("%d goals from one request sent twice", n)
+	}
+	res, err := http.Get(url + "/state")
+	must(t, err)
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if !json.Valid(raw) || !strings.Contains(string(raw), `"inbox"`) {
+		t.Fatal(string(raw))
+	}
+}

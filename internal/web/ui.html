@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>perpetual</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f3f5f7, #0f1419); --panel: light-dark(#ffffff, #171e26); --raise: light-dark(#eaeef2, #202a35);
+    --line: light-dark(#d3dae1, #2b3743); --text: light-dark(#17202a, #e4eaf0); --dim: light-dark(#55626f, #95a3b1);
+    --accent: light-dark(#1f5fbf, #7db0ff); --good: light-dark(#17733a, #5fca86); --bad: light-dark(#b3261e, #ff8f85);
+    --planner: light-dark(#7a4bc2, #c0a1ff); --worker: light-dark(#0c6f83, #5cc8dd); --verifier: light-dark(#97590a, #efb35c);
+    --human: var(--accent); --controller: var(--dim);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template: auto 1fr / 320px 1fr; background: var(--bg); color: var(--text);
+         font: 14.5px/1.5 system-ui, sans-serif; }
+  button, select, textarea { font: inherit; color: inherit; }
+  button { border: 1px solid var(--line); border-radius: 7px; background: var(--panel); padding: 6px 12px; cursor: pointer; }
+  button:hover { background: var(--raise); } button:disabled { opacity: .45; cursor: default; }
+  .primary { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
+  .primary:hover { background: color-mix(in srgb, var(--accent) 85%, var(--text)); }
+  .stop { background: #b3261e; border-color: #b3261e; color: #fff; font-weight: 600; } .stop:hover { background: #8f1d17; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .dim { color: var(--dim); } .small { font-size: 12.5px; } .good { color: var(--good); } .bad { color: var(--bad); }
+  pre { font: 12.5px/1.55 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; padding: 10px;
+        background: var(--bg); border: 1px solid var(--line); border-radius: 7px; }
+
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; } #sum { margin-right: auto; }
+
+  aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
+  #goals { flex: 1; overflow-y: auto; padding: 12px; display: grid; gap: 8px; align-content: start; }
+  .goal { text-align: left; width: 100%; padding: 10px 12px; } .goal.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .goal b { display: block; overflow-wrap: anywhere; }
+  .bar { height: 5px; border-radius: 3px; background: var(--raise); margin-top: 7px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--good); transition: width .4s; }
+  form { padding: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+  textarea { width: 100%; min-height: 62px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
+  .row { display: flex; gap: 8px; } .row > * { flex: 1; }
+
+  main { display: grid; grid-template: auto auto 1fr / 1fr; min-width: 0; min-height: 0; }
+  #banner { padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--raise); } #banner:empty { display: none; }
+  nav { display: flex; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--line); }
+  nav button { border: 0; background: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 10px 9px; color: var(--dim); }
+  nav button[aria-selected=true] { color: var(--text); border-color: var(--accent); font-weight: 600; }
+  #view { overflow: auto; padding: 18px 20px 40px; grid-row: 3; }
+
+  #team { position: relative; max-width: 980px; }
+  #hub { border: 1.5px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 16px; margin-bottom: 40px; }
+  #cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+  .card { text-align: left; padding: 12px 14px; border-radius: 10px; border: 1.5px solid var(--line); border-top: 4px solid var(--who); min-height: 142px; display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
+  .card.busy { border-color: var(--who); } .card b { font-size: 15px; }
+  .card .now { overflow-wrap: anywhere; }
+  .spark { position: absolute; z-index: 2; pointer-events: none; padding: 3px 9px; border-radius: 12px; font-size: 12px; color: var(--panel); white-space: nowrap; }
+  h2 { font-size: 15px; margin: 28px 0 10px; }
+  .task { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(240px, 380px); gap: 14px; align-items: center; width: 100%; max-width: 980px; text-align: left; padding: 9px 14px; margin-bottom: 6px; }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; font-size: 12px; color: var(--dim); }
+  .steps span { border-top: 4px solid var(--raise); padding-top: 3px; } .steps .past { border-color: var(--good); }
+  .steps .here { border-color: var(--accent); color: var(--text); font-weight: 600; } .steps .stuck { border-color: var(--bad); color: var(--bad); font-weight: 600; }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 12px; } select { padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); max-width: 260px; }
+  .line { display: grid; grid-template-columns: 66px 190px 1fr; gap: 12px; width: 100%; text-align: left; border: 0; border-radius: 6px; background: none; padding: 6px 10px; }
+  .line:hover, tr[data-seq]:hover { background: var(--raise); } .line .says { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .who { color: var(--who); font-weight: 600; }
+  table { border-collapse: collapse; font-size: 13px; margin-bottom: 24px; } th, td { text-align: left; padding: 5px 14px 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 500; } tr[data-seq] { cursor: pointer; }
+  .scroll { overflow-x: auto; }
+
+  #drawer { position: fixed; inset: 0 0 0 auto; width: min(500px, 100vw); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -8px 0 30px #0003; padding: 16px 20px 40px; overflow-y: auto; z-index: 5; }
+  #drawer[hidden] { display: none; } #drawer h2 { margin-top: 20px; } #drawer h2:first-of-type { margin-top: 4px; }
+  .link { border: 0; background: none; padding: 2px 0; color: var(--accent); text-align: left; display: block; } .link:hover { text-decoration: underline; background: none; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 8px 0; } dt { color: var(--dim); } dd { margin: 0; overflow-wrap: anywhere; }
+  @media (max-width: 820px) {
+    body { height: auto; grid-template: none / 1fr; } aside { border-right: 0; } #goals { max-height: 32vh; }
+    header { flex-wrap: wrap; } .line { grid-template-columns: 60px 1fr; } .line .says { grid-column: 1 / -1; } .task { grid-template-columns: 1fr; }
+  }
+</style>
+
+<header><h1>perpetual</h1><span id="sum" class="dim small"></span><button id="kill" class="stop">Stop everything</button></header>
+<aside>
+  <div id="goals" aria-label="Goals"></div>
+  <form id="form">
+    <div id="error" class="bad small" role="alert"></div>
+    <textarea id="text" aria-label="Goal or note" placeholder="Describe a goal, or a note for the chosen goal"></textarea>
+    <div class="row"><button class="primary">Start a goal</button><button type="button" id="note">Send a note</button></div>
+    <button type="button" id="stopgoal">Stop this goal</button>
+  </form>
+</aside>
+<main>
+  <div id="banner" role="status"></div>
+  <nav role="tablist"></nav>
+  <div id="view"></div>
+</main>
+<div id="drawer" role="dialog" aria-label="Details" hidden></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+// Text from agents is untrusted. It only ever reaches the page through textContent.
+const el = (tag, cls = "", text = "", ...kids) => { const e = document.createElement(tag); e.className = cls; e.textContent = text; e.append(...kids); return e; };
+const btn = (cls, text, click, ...kids) => { const b = el("button", cls, text, ...kids); b.type = "button"; b.onclick = click; return b; };
+const clock = at => new Date(at).toLocaleTimeString([], {hour12: false});
+const name = who => who === "human" ? "You" : who[0].toUpperCase() + who.slice(1).replace("-", " ");
+const color = who => `var(--${roleOf[who] || who})`;
+const whoSpan = who => { const s = el("span", "who", name(who)); s.style.setProperty("--who", color(who)); return s; };
+
+// --- What has happened. Everything on the page is worked out from this list of events. ---
+const events = [], byID = {}, goals = new Map, tasks = new Map, runs = new Map, roleOf = {};
+let team = [], halted = false, chosen = 0, tab = "team", drawer = null, who = new Set, onlyTask = 0;
+
+function apply(e) {
+  events.push(e); byID[e.id] = e;
+  const b = e.body, goal = goals.get(e.goal), task = tasks.get(e.task), run = runs.get(e.run);
+  switch (e.type) {
+    case "goal.added": goals.set(e.goal, {id: e.goal, text: b.text, state: "active"}); chosen = e.goal; break;
+    case "goal.achieved": goal.state = "achieved"; break;
+    case "goal.stopped":
+      goal.state = "stopped";
+      for (const t of tasks.values()) if (t.goal === e.goal && t.state !== "verified") t.state = "abandoned";
+      break;
+    case "task.added": tasks.set(e.task, {id: e.task, goal: e.goal, ...b, state: "ready", strikes: 0}); break;
+    case "run.started":
+      runs.set(e.run, {id: e.run, agent: e.to, task: e.task, goal: e.goal, state: "running", at: e.at, brief: b.brief, says: ""});
+      task.state = b.brief.role === "verifier" ? "verifying" : "leased"; break;
+    case "progress": run.says = b.text; break;
+    case "run.ended": run.state = b.state; run.why = b.why; break;
+    case "plan": case "task.verified": task.state = "verified"; break;
+    case "handoff": task.state = "submitted"; break;
+    case "task.returned": case "task.blocked": task.state = b.state; task.strikes = b.strikes ?? task.strikes; task.why = b.why; break;
+    case "kill": if (!e.goal) halted = true; break;
+    case "release": halted = false; break;
+  }
+}
+const waitingFor = t => (t.after || []).filter(id => tasks.get(id)?.state !== "verified").map(id => tasks.get(id).title);
+
+// --- The same events in plain words. ---
+function words(e) {
+  const b = e.body, title = tasks.get(e.task)?.title;
+  switch (e.type) {
+    case "goal.added": case "progress": return b.text;
+    case "note": return "Note: " + b.text;
+    case "task.added": return b.kind === "plan" ? "First job: plan the work" : `New task: ${b.title}`;
+    case "run.started": return b.brief.finding ? `Try again: ${b.brief.task}. Last time: ${b.brief.finding.trim()}` : `Your job: ${b.brief.task}. Prove that ${b.brief.proof}`;
+    case "plan": return `Here is the plan: ${b.tasks.length} tasks. ${b.text}`;
+    case "handoff": return `Done: ${b.changed}. Still risky: ${b.risk}`;
+    case "verdict": return (b.pass ? "✓ It works. " : "✗ Rejected. ") + b.checks.map(c => `${c.ok ? "✓" : "✗"} ${c.name}${c.ok ? "" : " → " + c.output}`).join("; ");
+    case "task.verified": return `Verified: ${title}`;
+    case "task.returned": return `Back in the queue: ${title}. ${b.why.trim()}`;
+    case "task.blocked": return `Needs you: ${title} failed ${b.strikes} times. ${b.why.trim()}`;
+    case "run.ended": return b.state === "succeeded" ? "Thanks, that's recorded" : `Your run is over (${b.state}). ${b.why}`;
+    case "goal.achieved": return "Goal achieved. Every task is verified.";
+    case "goal.stopped": return "This goal is stopped.";
+    case "kill": return e.goal ? "Stop this goal" : "Stop everything";
+    case "release": return "Let new goals in again";
+    case "report.refused": return `Your "${b.was}" was refused: ${b.why}`;
+  }
+  return e.type;
+}
+const tone = e => e.type === "verdict" ? (e.body.pass ? "good" : "bad") : /blocked|refused|stopped|kill/.test(e.type) ? "bad" : /achieved|verified/.test(e.type) ? "good" : "";
+
+// --- Views ---
+const TABS = {
+  team: ["Team", drawTeam], conversation: ["Conversation", drawConversation], record: ["Record", drawRecord], state: ["State", drawState],
+};
+for (const [key, [label]] of Object.entries(TABS)) {
+  const b = btn("", label, () => { tab = key; remember(); draw(); }); b.role = "tab"; b.dataset.tab = key; document.querySelector("nav").append(b);
+}
+
+const cards = {};
+function drawTeam(view) {
+  const mine = [...tasks.values()].filter(t => t.goal === chosen && t.kind === "work");
+  const waiting = [...tasks.values()].filter(t => ["ready", "submitted"].includes(t.state) && goals.get(t.goal).state === "active");
+  const hub = el("div", "", "", el("b", "", "Controller"), el("div", "dim small", halted ? "Stopped. Nothing can start." :
+    waiting.length ? `${waiting.length} waiting: ` + waiting.map(t => t.title + (waitingFor(t).length ? " (needs " + waitingFor(t).join(" and ") + ")" : t.state === "submitted" ? " (to be checked)" : "")).join(", ") : "Nothing waiting"));
+  hub.id = "hub"; cards.controller = hub;
+  const grid = el("div"); grid.id = "cards";
+  for (const a of team) {
+    const run = [...runs.values()].findLast(r => r.agent === a.name), busy = run?.state === "running";
+    const c = btn("card" + (busy ? " busy" : ""), "", () => open({agent: a.name}), el("b", "", name(a.name)));
+    c.style.setProperty("--who", `var(--${a.role}, var(--dim))`);
+    if (busy) c.append(el("div", "small", run.brief.task), el("div", "now dim", run.says || "Reading its brief"), el("div", "small dim", "Goal " + run.goal + (run.brief.attempt > 1 ? `, attempt ${run.brief.attempt}` : "")));
+    else c.append(el("div", "dim", "Idle"), el("div", "small dim", run ? "Last: " + run.brief.task : "No work yet"));
+    cards[a.name] = c; grid.append(c);
+  }
+  const box = el("div", "", "", hub, grid); box.id = "team"; view.append(box);
+  view.append(el("h2", "", chosen ? "Tasks in goal " + chosen : "Tasks"));
+  if (!mine.length) view.append(el("p", "dim", chosen ? "The planner is working these out." : "Start a goal to see it split into tasks."));
+  for (const t of mine) {
+    const at = {ready: 0, leased: 1, submitted: 2, verifying: 2, verified: 3}[t.state], steps = el("div", "steps");
+    ["Waiting", "Being built", "Being checked", "Verified"].forEach((s, i) => steps.append(el("span", at === undefined ? (i ? "" : "stuck") : i < at || at === 3 ? "past" : i === at ? "here" : "",
+      at === undefined && !i ? (t.state === "blocked" ? "Needs you" : "Stopped") : s)));
+    view.append(btn("task", "", () => open({task: t.id}), el("div", "", t.title, el("div", "small dim", waitingFor(t).length && at === 0 ? "Needs " + waitingFor(t).join(" and ") : t.strikes ? `Rejected ${t.strikes === 1 ? "once" : t.strikes + " times"}` : "")), steps));
+  }
+}
+function spark(e) {    // a message travelling between two people on the Team view
+  const from = cards[e.actor] || cards.controller, to = cards[e.to] || cards.controller, box = $("team");
+  if (!box || from === to || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const o = box.getBoundingClientRect(), mid = n => { const r = n.getBoundingClientRect(); return n === cards.controller ? null : [r.left - o.left + 14, r.top - o.top - 4]; };
+  const low = mid(from) || mid(to); if (!low) return;
+  const high = [low[0], cards.controller.getBoundingClientRect().bottom - o.top - 18];
+  const [a, b] = mid(from) ? [low, high] : [high, low], label = {"run.started": "brief", "run.ended": "", progress: ""}[e.type] ?? e.type;
+  if (!label) return;
+  const s = el("div", "spark", label); s.style.background = e.type === "verdict" && !e.body.pass ? "var(--bad)" : color(mid(from) ? e.actor : e.to);
+  box.append(s);
+  s.animate([{left: a[0] + "px", top: a[1] + "px"}, {left: b[0] + "px", top: b[1] + "px"}], {duration: 900, easing: "ease-in-out"}).onfinish = () => s.remove();
+}
+
+function drawConversation(view) {
+  const bar = el("div", "filters");
+  for (const p of ["human", "controller", ...team.map(a => a.name)]) {
+    const c = el("input"); c.type = "checkbox"; c.checked = !who.has(p); c.onchange = () => { c.checked ? who.delete(p) : who.add(p); draw(); };
+    bar.append(el("label", "", "", c, " ", whoSpan(p)));
+  }
+  const pick = el("select"); pick.setAttribute("aria-label", "Task"); pick.append(new Option("Every task", 0));
+  for (const t of tasks.values()) if (t.goal === chosen) pick.append(new Option(t.title, t.id));
+  pick.value = onlyTask; if (pick.selectedIndex < 0) pick.value = onlyTask = 0;
+  pick.onchange = () => { onlyTask = +pick.value; draw(); }; bar.append(pick); view.append(bar);
+  const list = events.filter(e => (!e.goal || e.goal === chosen) && !who.has(e.actor) && (!onlyTask || e.task === onlyTask));
+  if (!list.length) view.append(el("p", "dim", "Nothing said yet."));
+  for (const e of list) view.append(line(e));
+}
+const line = e => { const l = btn("line", "", () => open({event: e.seq}), el("span", "dim small", clock(e.at)), el("span", "", "", whoSpan(e.actor), " → ", whoSpan(e.to)), el("span", "says " + tone(e), words(e))); l.dataset.seq = e.seq; return l; };
+
+function rows(headers, list) {
+  const t = el("table", "", "", el("tr", "", "", ...headers.map(h => el("th", "", h)))); t.append(...list); return el("div", "scroll", "", t);
+}
+function drawRecord(view) {
+  view.append(el("p", "dim small", "Everything that has ever happened, exactly as stored. Lines can be added but never changed."));
+  view.append(rows(["#", "Time", "Type", "From", "To", "Goal", "Task", "Run", "Because of"], events.map(e => {
+    const r = el("tr", "", "", ...[e.seq, clock(e.at), e.type, name(e.actor), name(e.to), e.goal, e.task, e.run, byID[e.cause] && `#${byID[e.cause].seq} ${byID[e.cause].type}`].map(v => el("td", "", v ?? "")));
+    r.dataset.seq = e.seq; r.tabIndex = 0; r.onclick = () => open({event: e.seq}); r.onkeydown = k => k.key === "Enter" && r.onclick(); return r;
+  })));
+}
+
+let tables = null, loading = false;
+function drawState(view) {
+  view.append(el("p", "dim small", "The harness's own tables, read from its database now."));
+  if (!loading) { loading = true; fetch("/state").then(r => r.json()).then(t => { loading = false; const changed = JSON.stringify(t) !== JSON.stringify(tables); tables = t; if (changed && tab === "state") draw(); }).catch(() => { loading = false; }); }
+  const names = {tasks: ["Tasks and leases", "A lease says who holds a task. The fence goes up each time it changes hands, so a former holder's result is refused."],
+    runs: ["Runs", "One agent process, given one task."], inbox: ["Inbox", "Requests already handled. The same request arriving twice changes nothing."]};
+  for (const [k, [title, why]] of Object.entries(names)) {
+    view.append(el("h2", "", title), el("p", "dim small", why));
+    const list = tables?.[k] || []; if (!list.length) { view.append(el("p", "dim", "Empty")); continue; }
+    const cols = {tasks: ["id", "goal", "title", "state", "holder", "lease_seconds", "fence", "strikes", "waiting_for"], runs: ["id", "task", "agent", "role", "state", "fence", "pid"], inbox: ["source", "request", "type", "seq"]}[k];
+    view.append(rows(cols.map(c => c.replace("_", " ")), list.map(r => el("tr", "", "", ...cols.map(c => el("td", "", r[c] ?? ""))))));
+  }
+}
+
+// --- Details: any event, agent or task ---
+function open(what) { drawer = what; remember(); drawDrawer(); if (what) $("drawer").querySelector("button").focus(); }
+// The address says what is open, such as #record/event/12, so a reload or a shared link shows the same thing.
+const remember = () => history.replaceState(null, "", "#" + [tab, ...(drawer ? Object.entries(drawer)[0] : [])].join("/"));
+const facts = pairs => { const d = el("dl"); for (const [k, v] of pairs) if (v) d.append(el("dt", "", k), el("dd", "", v)); return d; };
+function drawDrawer() {
+  const d = $("drawer"), known = drawer && (drawer.event ? events.some(e => e.seq === drawer.event) : drawer.task ? tasks.has(drawer.task) : drawer.run ? runs.has(drawer.run) : roleOf[drawer.agent]);
+  d.hidden = !known; if (!known) return;
+  const focus = [...d.querySelectorAll("button")].indexOf(document.activeElement);
+  const out = [btn("", "Close", () => open(null))];
+  const messages = list => list.map(e => btn("link", `${clock(e.at)}  ${name(e.actor)}: ${words(e)}`, () => open({event: e.seq})));
+  if (drawer.event) {
+    const e = events.find(x => x.seq === drawer.event), chain = []; for (let c = byID[e.cause]; c; c = byID[c.cause]) chain.push(c);
+    out.push(el("h2", "", "", whoSpan(e.actor), " → ", whoSpan(e.to)), el("p", tone(e), words(e)), facts([["Event", "#" + e.seq + " " + e.type], ["Time", new Date(e.at).toLocaleString()], ["Goal", e.goal && goals.get(e.goal).text], ["Task", tasks.get(e.task)?.title], ["Run", e.run]]));
+    if (e.run) out.push(btn("link", `Everything in run ${e.run}`, () => open({run: e.run})));
+    if (chain.length) out.push(el("h2", "", "Because of"), ...messages(chain));
+    const led = events.filter(x => x.cause === e.id); if (led.length) out.push(el("h2", "", "Which led to"), ...messages(led));
+    out.push(el("h2", "", "As stored"), el("pre", "", JSON.stringify(e, null, 2)));
+  } else if (drawer.task) {
+    const t = tasks.get(drawer.task);
+    out.push(el("h2", "", t.title), facts([["Done when", t.proof], ["State", t.state], ["Waiting for", waitingFor(t).join(", ")], ["Rejected", t.strikes]]), el("h2", "", "What happened"), ...messages(events.filter(e => e.task === t.id)));
+  } else {
+    const all = [...runs.values()].filter(r => r.agent === drawer.agent), r = drawer.run ? runs.get(drawer.run) : all.at(-1), a = r?.agent || drawer.agent;
+    out.push(el("h2", "", "", whoSpan(a)));
+    if (!r) out.push(el("p", "dim", "It hasn't been given anything yet."));
+    else {
+      out.push(facts([["Run", r.id], ["Status", r.state === "running" ? "Working" : r.state], ["Why it ended", r.why], ["Doing now", r.state === "running" && r.says]]),
+        el("h2", "", "What it was told"), facts([["Goal", r.brief.goal], ["Task", r.brief.task], ["Prove that", r.brief.proof], ["Attempt", r.brief.attempt], ["Last time", r.brief.finding], ["Your notes", r.brief.notes?.join("\n")]]),
+        el("h2", "", "What was said"), ...messages(events.filter(e => e.run === r.id)));
+      const past = [...runs.values()].filter(x => x.agent === a && x.id !== r.id).reverse();
+      if (past.length) out.push(el("h2", "", "Other runs"), ...past.map(x => btn("link", `Run ${x.id}: ${x.brief.task} (${x.state})`, () => open({run: x.id}))));
+    }
+  }
+  d.replaceChildren(...out); d.querySelectorAll("button")[focus]?.focus();
+}
+addEventListener("keydown", e => { if (e.key === "Escape" && drawer) open(null); });
+
+// --- Frame ---
+function draw() {
+  const busy = [...runs.values()].filter(r => r.state === "running").length, stuck = [...tasks.values()].filter(t => t.state === "blocked").length;
+  $("sum").textContent = `${busy} of ${team.length} agents working, scripted, $0.00` + (stuck ? `, ${stuck} need you` : "");
+  $("kill").textContent = halted ? "Let work in again" : "Stop everything"; $("kill").className = halted ? "primary" : "stop";
+  $("banner").textContent = halted ? "Everything is stopped. New goals are refused until you let work in again." : "";
+  const active = goals.get(chosen)?.state === "active"; $("note").disabled = $("stopgoal").disabled = !active;
+  $("form").querySelector(".primary").disabled = halted;
+  $("goals").replaceChildren(...[...goals.values()].reverse().map(g => {
+    const w = [...tasks.values()].filter(t => t.goal === g.id && t.kind === "work"), done = w.filter(t => t.state === "verified").length;
+    const bar = el("div", "bar", "", el("i")); bar.firstChild.style.width = (w.length ? 100 * done / w.length : 0) + "%";
+    return btn("goal" + (g.id === chosen ? " on" : ""), "", () => { chosen = g.id; draw(); }, el("b", "", g.text),
+      el("span", "small " + {achieved: "good", stopped: "bad", active: "dim"}[g.state], {achieved: "Achieved", stopped: "Stopped", active: "Working"}[g.state] + (w.length ? `, ${done} of ${w.length} verified` : ", planning")), bar);
+  }));
+  if (!goals.size) $("goals").append(el("p", "dim", "No goals yet. Write one below and watch the team pick it up."));
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", b.dataset.tab === tab);
+  const view = $("view"), stick = tab === "conversation" && view.scrollHeight - view.scrollTop - view.clientHeight < 60, top = view.scrollTop;
+  const focus = document.activeElement?.closest("#view") && [...view.querySelectorAll("button, input, select, tr")].indexOf(document.activeElement);
+  const sparks = [...view.querySelectorAll(".spark")];
+  view.replaceChildren(); TABS[tab][1](view); $("team")?.append(...sparks);
+  view.scrollTop = stick ? view.scrollHeight : top;
+  if (focus >= 0 && focus !== null) view.querySelectorAll("button, input, select, tr")[focus]?.focus();
+  drawDrawer();
+}
+const fromHash = () => {
+  const [view, kind, id] = location.hash.slice(1).split("/"); tab = Object.hasOwn(TABS, view) ? view : "team";
+  drawer = ["event", "task", "run", "agent"].includes(kind) && id ? {[kind]: kind === "agent" ? id : +id} : null; draw();
+};
+addEventListener("hashchange", fromHash);
+
+async function send(cmd) {
+  try {
+    const r = await fetch("/command", {method: "POST", headers: {"X-Perpetual": "1"}, body: JSON.stringify({id: crypto.randomUUID(), ...cmd})});
+    $("error").textContent = r.ok ? "" : (await r.json()).error; return r.ok;
+  } catch { $("error").textContent = "The harness didn't answer. To stop it, run: perpetual kill"; }
+}
+const typed = async cmd => { const text = $("text").value.trim(); if (!text) return $("text").focus(); if (await send({...cmd, text})) $("text").value = ""; };
+$("form").onsubmit = e => { e.preventDefault(); typed({do: "goal"}); };
+$("note").onclick = () => typed({do: "note", goal: chosen});
+$("stopgoal").onclick = () => send({do: "kill", goal: chosen});
+$("kill").onclick = () => send({do: halted ? "release" : "kill"});
+
+let due = false;
+const redraw = () => { if (!due) { due = true; setTimeout(() => { due = false; draw(); }, 30); } };
+const source = new EventSource("/events");
+source.addEventListener("team", m => { team = JSON.parse(m.data); for (const a of team) roleOf[a.name] = a.role; redraw(); });
+source.onmessage = m => {
+  const e = JSON.parse(m.data); if (byID[e.id]) return;    // seen before a reconnect
+  apply(e); redraw();
+  if (tab === "team" && Date.now() - new Date(e.at) < 2000) setTimeout(() => spark(e), 60);
+};
+source.onerror = () => { $("banner").textContent = "Lost contact with the harness. Trying again. To stop it, run: perpetual kill"; };
+setInterval(() => { if (tab === "state" && !document.hidden) draw(); }, 1000);
+fromHash();
+</script>

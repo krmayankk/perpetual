@@ -1,0 +1,132 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/krmayankk/perpetual/internal/controller"
+	"github.com/krmayankk/perpetual/internal/store"
+)
+
+const hostile = `<img src=x onerror=alert(1)>`
+
+// history makes one goal that contains every type of event.
+func history(t *testing.T) *store.Store {
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	n := 0
+	req := func() store.Request { n++; return store.Request{Source: "t", ID: fmt.Sprint(n)} }
+	do := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func(role string) *store.Grant {
+		t.Helper()
+		g, err := s.Next(role, role, time.Minute)
+		if err != nil || g == nil {
+			t.Fatal(role, g, err)
+		}
+		return g
+	}
+	report := func(g *store.Grant, r store.Report) {
+		t.Helper()
+		_, err := s.Accept(g.Run, g.Fence, r)
+		do(err)
+	}
+	pass := store.Report{Type: "verdict", Pass: true, Checks: []store.Check{{Name: "c", OK: true}}}
+	do(s.Kill(req(), 0))
+	do(s.Release(req()))
+	do(s.AddGoal(req(), hostile))
+	do(s.AddNote(req(), 1, "a note"))
+	g := next("planner")
+	report(g, store.Report{Type: "progress", Text: hostile})
+	report(g, store.Report{Type: "plan", Tasks: []store.Draft{{Key: "a", Title: "A", Proof: "p"}, {Key: "b", Title: hostile, Proof: "p", After: []string{"a"}}}})
+	g = next("worker")
+	do(s.Fail(g.Run, "lost", "quiet"))
+	do(s.Refused(g.Run, store.Report{Type: "handoff"}))
+	report(next("worker"), store.Report{Type: "handoff", Changed: "x", Risk: "y"})
+	report(next("verifier"), store.Report{Type: "verdict", Checks: []store.Check{{Name: "c", Output: hostile}}})
+	report(next("worker"), store.Report{Type: "handoff"})
+	report(next("verifier"), pass)
+	for range 3 {
+		do(s.Fail(next("worker").Run, "failed", "crashed"))
+	}
+	do(s.Kill(req(), 1))
+	return s
+}
+
+// The rule: anything the harness knows can be seen on the page, and agents cannot put HTML there.
+func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
+	chrome, err := exec.LookPath("google-chrome")
+	if err != nil {
+		t.Skip("no browser here to look at the page")
+	}
+	s := history(t)
+	events, _ := s.Events(0, 1000)
+	server := httptest.NewUnstartedServer(nil)
+	real := Handler(s, []controller.Agent{{Name: "planner", Role: "planner"}, {Name: "worker", Role: "worker"}, {Name: "verifier", Role: "verifier"}},
+		server.Listener.Addr().(*net.TCPAddr).Port)
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The browser waits for requests to finish, so end the stream after the history.
+		ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
+		defer cancel()
+		real.ServeHTTP(w, r.WithContext(ctx))
+	})
+	server.Start()
+	t.Cleanup(server.Close) // after the parallel subtests, unlike defer
+	for _, tab := range []string{"record", "conversation", "team", "state", "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier"} {
+		t.Run(tab, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			defer cancel()
+			raw, err := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-gpu",
+				"--user-data-dir="+t.TempDir(), "--virtual-time-budget=2000", "--dump-dom", server.URL+"/#"+tab).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			dom := string(raw)
+			if strings.Contains(dom, "<img") {
+				t.Error("an agent's text was treated as HTML")
+			}
+			switch tab {
+			case "record", "conversation":
+				for _, e := range events {
+					if !strings.Contains(dom, fmt.Sprintf(`data-seq="%d"`, e.Seq)) {
+						t.Errorf("event %d (%s) is missing", e.Seq, e.Type)
+					}
+					if tab == "conversation" && strings.Contains(dom, ">"+e.Type+"<") {
+						t.Errorf("%s has no plain words", e.Type)
+					}
+				}
+			case "team":
+				if !strings.Contains(dom, `class="card"`) || !strings.Contains(dom, "Stopped") {
+					t.Error("the team or its tasks are missing")
+				}
+			case "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier":
+				_, drawer, _ := strings.Cut(dom, `id="drawer"`)
+				drawer, _, _ = strings.Cut(drawer, "<script>")
+				want := map[string]string{"record/event/2": "As stored", "team/task/2": "What happened", "team/run/1": "What it was told",
+					"team/agent/verifier": "Other runs"}[tab]
+				if !strings.Contains(drawer, "<h2 class=\"\">"+want+"</h2>") || strings.Contains(drawer, "undefined") {
+					t.Error("the details are missing or incomplete")
+				}
+			case "state":
+				if !strings.Contains(dom, "Tasks and leases") {
+					t.Error("the tables are missing")
+				}
+			}
+		})
+	}
+}
