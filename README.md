@@ -4,8 +4,8 @@ An always-on harness for software engineering agents. Give it goals and the chec
 builds, verifies and keeps going until each goal is proven, stopped or needs your answer.
 
 **Status: early.** The Go core hands tasks between a planner, two workers and a verifier, and shows all of it on a
-live page. The agents are scripted: their words and results are made up, and no model has run yet. The handoffs,
-leases, rejections and kills are real.
+live page. The agents are scripted: their words and results are made up. Claude Code can take the
+planner's place, but has only been tested with a made-up model so far. The handoffs, leases, rejections and kills are real.
 
 - How it works, in pictures you can step through: "How it works" on the live page, or open
   [`docs/architecture/index.html`](docs/architecture/index.html) in a browser
@@ -35,6 +35,18 @@ verifier rejects one task so you can see it go back.
 Click anything for its details. Put `(get stuck)` in a goal to see an agent stop and ask you something,
 or `(try to escape)` to see one really try to get out of its sandbox.
 
+### With Claude Code as the planner
+
+This runs the real Claude Code in the sandbox, with a made-up model, so it costs nothing:
+
+```bash
+PERPETUAL_HOME=~/.perpetual-try go run ./cmd/perpetual serve --planner claude --provider fake --budget 1
+```
+
+With a real model, put an Anthropic API key in `ANTHROPIC_API_KEY`, leave out `--provider fake`, and use other data, so
+that made-up dollars do not count. `--budget` is the most it may ever spend with that data. It only plans for now:
+nothing builds a real plan yet.
+
 ## Staying safe
 
 "Always on" does not mean "at any cost". Every agent gets [the same rules](internal/store/rules.md) with every task:
@@ -43,7 +55,8 @@ that way, it says it is stuck. The task then waits for your answer, nothing is h
 carries on.
 
 Rules in a prompt only ask. Whether a real model follows them is not tested yet, because none has run. What enforces
-them is outside the agent: the sandbox, a separate verifier and the kill switch.
+them is outside the agent: the sandbox, the spending limit, a separate verifier and the kill
+switch.
 
 ## Stopping it
 
@@ -89,10 +102,11 @@ random histories, many agents asking at once, agents that ignore signals, a kill
 
 ## Limits
 
-- **The sandbox is a container, not a virtual machine.** Each agent has no network, no files or keys of yours, no extra
-  rights and a read-only system. A flaw in the Linux kernel could still let code out. Docker runs as an administrator.
-- **No network means no model yet.** A real agent needs a narrow way to reach its provider, which comes next.
-- **No spending cap in the Go core yet,** because nothing in it can spend.
+- **The sandbox is a container, not a virtual machine.** Each agent has no files or keys of yours, no extra rights, a
+  read-only system, and no network except one door to its model. A flaw in the Linux kernel could still let code out. Docker runs as an administrator.
+- **The model provider sees what an agent sends.** The door limits where data goes, not what is in it.
+- **Costs use list prices** written in the code on 2026-12-27. Your bill is the truth.
+- **API keys only.** Anthropic's terms do not clearly allow a program to hold a subscription login for an agent.
 - **Crash recovery is tested by killing processes,** not by cutting the power.
 - **An agent that hangs keeps its task** until a time limit of 45 minutes.
 - **The page has no login.** It listens on this machine only and refuses requests from other sites.

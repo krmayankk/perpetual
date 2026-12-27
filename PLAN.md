@@ -518,7 +518,7 @@ Constraints to design around:
 
 ## 12. Security
 
-- Workers run without host mounts, host sockets or inherited environment.
+- Workers run without host mounts, host sockets or inherited environment. The only exceptions are the agent's own program, read-only, and the socket of the door to its model.
 - Network is denied by default. A proxy allows named hosts and adds credentials outside the sandbox. An allowed host can still receive leaked data, so keep the list short.
 - The daemon holds git credentials and performs every push. Workers return patches.
 - Tokens are short-lived and limited to one repository.
