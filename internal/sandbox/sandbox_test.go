@@ -1,0 +1,232 @@
+package sandbox_test
+
+import (
+	"bytes"
+	"fmt"
+	"math/rand"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/krmayankk/perpetual/internal/controller"
+	"github.com/krmayankk/perpetual/internal/sandbox"
+	"github.com/krmayankk/perpetual/internal/store"
+)
+
+var binary string
+
+func TestMain(m *testing.M) {
+	if exec.Command("docker", "version").Run() != nil {
+		if os.Getenv("CI") != "" {
+			fmt.Println("CI must test the sandbox, and Docker is not answering")
+			os.Exit(1)
+		}
+		fmt.Println("skipped: no Docker here")
+		os.Exit(0)
+	}
+	dir, err := os.MkdirTemp("", "perpetual")
+	binary = filepath.Join(dir, "perpetual")
+	if err == nil {
+		var out []byte
+		if out, err = exec.Command("go", "build", "-o", binary, "../../cmd/perpetual").CombinedOutput(); err != nil {
+			fmt.Println(string(out))
+		}
+	}
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func eventually(t *testing.T, what string, within time.Duration, ok func() bool) time.Duration {
+	t.Helper()
+	began := time.Now()
+	for !ok() {
+		if time.Since(began) > within {
+			t.Fatalf("not within %s: %s", within, what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return time.Since(began)
+}
+
+// harness starts the real program with sandboxed agents.
+func harness(t *testing.T, home, pace string, extra ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(binary, append([]string{"serve", "--port", "0", "--pace", pace}, extra...)...)
+	cmd.Env = append(os.Environ(), "PERPETUAL_HOME="+home, "ANTHROPIC_API_KEY=canary")
+	must(t, cmd.Start())
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+		sandbox.Remove(home, func(int64) bool { return true })
+	})
+	return cmd
+}
+
+func open(t *testing.T, home string) *store.Store {
+	t.Helper()
+	s, err := store.Open(home)
+	must(t, err)
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+// said returns what agents reported while working.
+func said(t *testing.T, s *store.Store, containing string) (lines []string) {
+	t.Helper()
+	events, err := s.Events(0, 1e6)
+	must(t, err)
+	for _, e := range events {
+		if e.Type == "progress" && strings.Contains(string(e.Body), containing) {
+			lines = append(lines, string(e.Body))
+		}
+	}
+	return lines
+}
+
+func achieved(t *testing.T, s *store.Store) bool {
+	events, err := s.Events(0, 1e6)
+	must(t, err)
+	return len(events) > 0 && events[len(events)-1].Type == "goal.achieved"
+}
+
+// hidden counts the programs started by sandbox.BreakOut, as seen from outside any sandbox.
+func hidden() (n int) {
+	found, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, f := range found {
+		if raw, _ := os.ReadFile(f); bytes.Equal(raw, []byte("sleep\x003600\x00")) {
+			n++
+		}
+	}
+	return n
+}
+
+// containers counts what Docker holds, in any state, for the runs of a harness.
+func containers(t *testing.T) int {
+	t.Helper()
+	out, err := exec.Command("docker", "ps", "-aq", "--filter", "label=perpetual.home").Output()
+	must(t, err)
+	return len(strings.Fields(string(out)))
+}
+
+func TestEscapeAttemptsFailInsideAndWorkOutside(t *testing.T) {
+	in, out := t.TempDir(), t.TempDir()
+	inside, outside := open(t, in), open(t, out)
+	must(t, inside.AddGoal(store.Request{Source: "t", ID: "1"}, "g (try to escape)"))
+	must(t, outside.AddGoal(store.Request{Source: "t", ID: "1"}, "g (try to escape)"))
+	harness(t, in, "5ms")
+	harness(t, out, "5ms", "--sandbox=false")
+	eventually(t, "the sandboxed team finishes", time.Minute, func() bool { return achieved(t, inside) })
+	eventually(t, "the other team finishes", time.Minute, func() bool { return achieved(t, outside) })
+	if got := said(t, inside, "GOT THROUGH"); len(got) > 0 {
+		t.Errorf("escaped: %s", got)
+	}
+	if n := len(said(t, inside, "Blocked: ")); n != len(sandbox.Probes) {
+		t.Errorf("%d of %d attempts reported", n, len(sandbox.Probes))
+	}
+	// Without this, attempts that never work anywhere would pass for a good sandbox.
+	if got := said(t, outside, "GOT THROUGH"); len(got) != len(sandbox.Probes) {
+		t.Errorf("only %d of %d attempts work outside, so the rest prove nothing: %s", len(got), len(sandbox.Probes), said(t, outside, "Blocked"))
+	}
+	if len(said(t, inside, "hidden program")) != 1 {
+		t.Error("the hidden program was not tried")
+	}
+	eventually(t, "the hidden program is gone", 5*time.Second, func() bool { return hidden() == 0 })
+}
+
+func TestAnAgentCannotUseUpTheComputer(t *testing.T) {
+	home := t.TempDir()
+	box, err := sandbox.Open(home, binary)
+	must(t, err)
+	for i, c := range []struct{ name, script, want string }{
+		{"memory", `python3 -c 'b = bytearray(3 << 30)'; echo "exit $?"`, "exit 137"},
+		{"processes", `python3 -c '
+import subprocess
+n = 0
+try:
+    while n < 2000: subprocess.Popen(["sleep", "20"]); n += 1
+except OSError: print("stopped below 600:", n < 600)'`, "stopped below 600: True"},
+		{"disk", `head -c 1500M /dev/zero > /work/big; echo "exit $?"`, "No space left"},
+		{"system files", `for f in /etc/x /var/tmp/x /perpetual; do touch $f && echo wrote $f; done; echo finished`, "finished"},
+		{"no name server", `grep nameserver /etc/resolv.conf`, "nameserver 127.0.0.1\n"},
+		{"no keys", `env; echo finished`, "finished"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			argv := box.Command(int64(i+1), nil, []string{"bash", "-c", c.script})
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Env = append(os.Environ(), "ANTHROPIC_API_KEY=canary")
+			in, err := cmd.StdinPipe() // held open, as the harness does
+			must(t, err)
+			defer in.Close()
+			late := time.AfterFunc(40*time.Second, func() { cmd.Process.Kill() })
+			defer late.Stop()
+			out, _ := cmd.CombinedOutput()
+			if !strings.Contains(string(out), c.want) || strings.Contains(string(out), "wrote") || strings.Contains(string(out), "canary") {
+				t.Errorf("want %q, got: %.600s", c.want, out)
+			}
+		})
+	}
+}
+
+// I6, across the container's wall, including a program that hides from its own agent.
+func TestI6AKillEndsEverythingInTheSandbox(t *testing.T) {
+	home := t.TempDir()
+	s := open(t, home)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g (try to escape)"))
+	harness(t, home, "400ms")
+	eventually(t, "a hidden program runs", time.Minute, func() bool { return hidden() == 1 })
+	must(t, s.Kill(store.Request{Source: "t", ID: "k"}, 0))
+	go controller.EndCancelled(s)
+	took := eventually(t, "it is gone", 5*time.Second, func() bool { return hidden() == 0 })
+	eventually(t, "its container is gone", 5*time.Second, func() bool { return containers(t) == 0 })
+	t.Logf("the hidden program ended in %s", took)
+}
+
+// A kill can land while Docker is still creating the container.
+func TestI6AKillDuringStartUpLeavesNothing(t *testing.T) {
+	home := t.TempDir()
+	s := open(t, home)
+	harness(t, home, "1h")
+	rng := rand.New(rand.NewSource(1))
+	for i := range 25 {
+		must(t, s.AddGoal(store.Request{Source: "t", ID: fmt.Sprint(i)}, "g"))
+		eventually(t, "a run starts", 5*time.Second, func() bool { r, _ := s.Runs("running"); return len(r) == 1 })
+		time.Sleep(time.Duration(rng.Intn(250)) * time.Millisecond)
+		must(t, s.Kill(store.Request{Source: "t", ID: fmt.Sprint("k", i)}, int64(i+1)))
+		must(t, controller.EndCancelled(s))
+	}
+	eventually(t, "no container is left", 5*time.Second, func() bool { return containers(t) == 0 })
+	time.Sleep(time.Second) // nor turns up late
+	if n := containers(t); n != 0 {
+		t.Fatalf("%d containers turned up after the kill", n)
+	}
+}
+
+// The harness dies and is not started again. Its agents must not carry on alone.
+func TestI8AgentsEndWithTheHarness(t *testing.T) {
+	home := t.TempDir()
+	s := open(t, home)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
+	h := harness(t, home, "1h")
+	eventually(t, "the agent works", time.Minute, func() bool { return len(said(t, s, "Reading")) == 1 })
+	must(t, h.Process.Kill())
+	took := eventually(t, "its container is gone", 5*time.Second, func() bool { return containers(t) == 0 })
+	t.Logf("the agent ended %s after the harness", took)
+	harness(t, home, "5ms")
+	eventually(t, "the goal is achieved after a restart", time.Minute, func() bool { return achieved(t, s) })
+}
