@@ -1,0 +1,237 @@
+package store
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"math/rand"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// I8: end the real harness at random moments, over and over. After every crash history is intact,
+// and in the end every goal is achieved with no finished work lost or done twice.
+//
+// PERPETUAL_CRASHES sets how many crashes; CI runs 1,000.
+func TestI8CrashSafety(t *testing.T) {
+	total, _ := strconv.Atoi(os.Getenv("PERPETUAL_CRASHES"))
+	if total == 0 {
+		total = 80
+	}
+	binary := filepath.Join(t.TempDir(), "perpetual")
+	if out, err := exec.Command("go", "build", "-o", binary, "../../cmd/perpetual").CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	const lanes = 8
+	var cut, agents atomic.Int64
+	t.Cleanup(func() {
+		t.Logf("in all: %d runs cut off and redone, %d agents ended", cut.Load(), agents.Load())
+		if cut.Load() == 0 || agents.Load() == 0 {
+			t.Error("the crashes missed everything, so this proved nothing")
+		}
+	})
+	for lane := range lanes {
+		t.Run(fmt.Sprint("lane ", lane), func(t *testing.T) {
+			t.Parallel()
+			crashLane(t, binary, total/lanes, int64(lane), &cut, &agents)
+		})
+	}
+}
+
+func crashLane(t *testing.T, binary string, crashes int, seed int64, cut, killed *atomic.Int64) {
+	rng := rand.New(rand.NewSource(seed))
+	home := t.TempDir()
+	var before []Event
+	asked := 1 // goals asked for so far; each is asked for again until the harness confirms it
+	confirmed := false
+	busy, lost, agents, goals := 0, 0, 0, 0
+
+	// Only while the harness is down: it reads events and then tables, and a write could land in between.
+	check := func() {
+		t.Helper()
+		s, err := Open(home)
+		must(t, err)
+		defer s.Close()
+		events, err := s.Events(0, 1e6)
+		must(t, err)
+		for i, e := range before {
+			if i >= len(events) || events[i].ID != e.ID || !bytes.Equal(events[i].Body, e.Body) {
+				t.Fatalf("event %d is gone or changed after a crash", e.Seq)
+			}
+		}
+		before = events
+		says := fold(events)
+		for _, table := range []string{"goal", "task", "run"} {
+			rows, err := s.db.Query(`SELECT id, state FROM ` + table)
+			must(t, err)
+			for rows.Next() {
+				var id int64
+				var st string
+				must(t, rows.Scan(&id, &st))
+				if got := says[fmt.Sprint(table, id)]; got != st {
+					t.Fatalf("%s %d is %q, but its events say %q", table, id, st, got)
+				}
+			}
+			rows.Close()
+		}
+		// Work that was accepted is never started again.
+		done := map[int64]string{}
+		for _, e := range events {
+			role := ""
+			if e.Type == "run.started" {
+				role = regexp.MustCompile(`"role":"(\w+)"`).FindStringSubmatch(string(e.Body))[1]
+			}
+			switch {
+			case done[e.Task] == "verified" && (role != "" || e.Type == "task.verified"),
+				done[e.Task] == "built" && role == "worker":
+				t.Fatalf("task %d was already %s, then came event %d (%s)", e.Task, done[e.Task], e.Seq, e.Type)
+			case e.Type == "handoff":
+				done[e.Task] = "built"
+			case e.Type == "plan", e.Type == "task.verified":
+				done[e.Task] = "verified"
+			case e.Type == "verdict" && strings.Contains(string(e.Body), `"pass":false`): // the only fair reason to redo it
+				done[e.Task] = ""
+			}
+		}
+	}
+
+	for i := 0; i <= crashes; i++ {
+		last := i == crashes
+		// Quick agents make progress, slow ones get caught mid-step, and stuck ones would be seen if they outlived us.
+		pace := []string{"2ms", "2ms", "40ms", "1h"}[rng.Intn(4)]
+		if last {
+			pace = "2ms"
+		}
+		serve := exec.Command(binary, "serve", "--port", "0", "--pace", pace)
+		serve.Env = append(os.Environ(), "PERPETUAL_HOME="+home)
+		out, err := serve.StdoutPipe()
+		must(t, err)
+		must(t, serve.Start())
+		life := time.Duration(rng.Int63n(int64(250 * time.Millisecond)))
+		if last {
+			life = time.Minute
+		}
+		crash := time.AfterFunc(life, func() { serve.Process.Kill() })
+		line := make([]byte, 200)
+		n, _ := io.ReadAtLeast(out, line, 10) // fails if it crashed before saying anything
+		if url := regexp.MustCompile(`http://[0-9.:]+`).FindString(string(line[:n])); url != "" {
+			for !confirmed {
+				req, _ := http.NewRequest("POST", url+"/command", strings.NewReader(fmt.Sprintf(`{"id":"g%d","do":"goal","text":"goal %d"}`, asked, asked)))
+				req.Header.Set("X-Perpetual", "1")
+				res, err := http.DefaultClient.Do(req)
+				if err != nil {
+					break // crashed before confirming, so ask again after the restart
+				}
+				res.Body.Close()
+				confirmed = res.StatusCode == 200
+			}
+			if !last && rng.Intn(3) == 0 { // sometimes an agent dies too
+				time.Sleep(life / 2)
+				if pids := tagged(home); len(pids) > 0 {
+					syscall.Kill(pids[rng.Intn(len(pids))], syscall.SIGKILL)
+					agents++
+				}
+			}
+		}
+		if last {
+			for end := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				answer(t, home, i)
+				if goals = achieved(t, home); goals == asked {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatalf("%d of %d goals achieved", goals, asked)
+				}
+			}
+			serve.Process.Signal(os.Interrupt)
+		}
+		serve.Wait()
+		crash.Stop()
+		for end := time.Now().Add(5 * time.Second); len(tagged(home)) > 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("an agent outlived the crash")
+			}
+		}
+		had := len(before)
+		check()
+		if len(before) > had {
+			busy++
+		}
+		answer(t, home, i)
+		if !last && confirmed && strings.Count(types(before), " goal.achieved") == asked {
+			asked, confirmed = asked+1, false
+		}
+	}
+	history := types(before)
+	if n := strings.Count(history, " goal.added"); n != asked {
+		t.Fatalf("%d goals from %d requests", n, asked)
+	}
+	for _, e := range before {
+		if strings.Contains(string(e.Body), `"state":"lost"`) {
+			lost++
+		}
+	}
+	cut.Add(int64(lost))
+	killed.Add(int64(agents))
+	t.Logf("%d crashes, %d with new work on record, %d runs cut off and redone, %d agents ended, %d of %d goals achieved",
+		crashes, busy, lost, agents, goals, asked)
+}
+
+// answer unblocks tasks whose agents we ended three times.
+func answer(t *testing.T, home string, round int) {
+	t.Helper()
+	s, err := Open(home)
+	must(t, err)
+	defer s.Close()
+	rows, err := s.db.Query(`SELECT id FROM task WHERE state = 'blocked'`)
+	must(t, err)
+	var blocked []int64
+	for rows.Next() {
+		var id int64
+		must(t, rows.Scan(&id))
+		blocked = append(blocked, id)
+	}
+	rows.Close()
+	for _, id := range blocked {
+		must(t, s.Answer(Request{"t", fmt.Sprint(round, "-", id)}, id, "carry on"))
+	}
+}
+
+func achieved(t *testing.T, home string) int {
+	t.Helper()
+	s, err := Open(home)
+	must(t, err)
+	defer s.Close()
+	events, err := s.Events(0, 1e6)
+	must(t, err)
+	return strings.Count(types(events), " goal.achieved")
+}
+
+func types(events []Event) string {
+	var b strings.Builder
+	for _, e := range events {
+		b.WriteString(" " + e.Type)
+	}
+	return b.String()
+}
+
+// tagged finds the processes of agents that belong to a harness.
+func tagged(home string) (pids []int) {
+	files, _ := filepath.Glob("/proc/[0-9]*/environ")
+	for _, f := range files {
+		if env, _ := os.ReadFile(f); bytes.Contains(env, []byte("PERPETUAL_RUN="+home+"#")) {
+			pid, _ := strconv.Atoi(strings.Split(f, "/")[2])
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}

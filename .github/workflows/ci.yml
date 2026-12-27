@@ -29,6 +29,7 @@ jobs:
       - run: test -z "$(gofmt -l cmd internal)" && go vet ./...
       - run: google-chrome --version    # without it the page test would be skipped
       - run: go test -race -v ./...
+      - run: PERPETUAL_CRASHES=1000 go test -count=1 -v -run I8 ./internal/store
 
   model-check:
     runs-on: ubuntu-24.04
