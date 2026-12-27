@@ -26,6 +26,9 @@ import (
 // Limit is how long one check may take.
 var Limit = 2 * time.Minute
 
+// They do not depend on each other, so a few run side by side.
+const atOnce = 4
+
 const broken = 97 // exit code of Inside when it could not even begin
 
 // Agent reads a brief and gives a verdict. Without a sandbox it is for scripted agents only.
@@ -39,8 +42,11 @@ func Agent(in io.Reader, out io.Writer, box *sandbox.Sandbox) error {
 	}
 	enc := json.NewEncoder(out)
 	say := func(text string) { enc.Encode(store.Report{Type: "progress", Text: text}) }
-	verdict := store.Report{Type: "verdict", Pass: true}
 	all := append(b.Checks, b.Keep...)
+	verdict := store.Report{Type: "verdict", Pass: true, Checks: make([]store.Check, len(all))}
+	errs := make([]error, len(all))
+	var wg sync.WaitGroup
+	free := make(chan struct{}, atOnce)
 	for i, c := range all {
 		if i == len(b.Checks) {
 			say(fmt.Sprintf("Making sure that finished work still passes: %d checks", len(b.Keep)))
@@ -48,12 +54,19 @@ func Agent(in io.Reader, out io.Writer, box *sandbox.Sandbox) error {
 		if i < len(b.Checks) {
 			say(fmt.Sprintf("Check %d of %d: %s", i+1, len(b.Checks), c.Name))
 		}
-		ok, output, err := one(box, c.Run)
-		if err != nil {
-			return err
-		}
-		verdict.Pass = verdict.Pass && ok
-		verdict.Checks = append(verdict.Checks, store.Check{Name: c.Name, OK: ok, Output: output})
+		free <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-free }()
+			ok, output, err := one(box, c.Run)
+			verdict.Checks[i], errs[i] = store.Check{Name: c.Name, OK: ok, Output: output}, err
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	for _, c := range verdict.Checks {
+		verdict.Pass = verdict.Pass && c.OK
 	}
 	return enc.Encode(verdict)
 }

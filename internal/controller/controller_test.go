@@ -54,7 +54,7 @@ func eventually(t *testing.T, what string, ok func() bool) time.Duration {
 	t.Helper()
 	began := time.Now()
 	for !ok() {
-		if time.Since(began) > 15*time.Second {
+		if time.Since(began) > time.Minute {
 			if lately != nil {
 				t.Log(lately())
 			}

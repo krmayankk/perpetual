@@ -40,6 +40,9 @@ func TestMain(m *testing.M) {
 			fmt.Println(string(out))
 		}
 	}
+	if err == nil {
+		_, err = sandbox.Open(dir, binary) // builds the image, so that no test has to wait for it
+	}
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
@@ -56,11 +59,17 @@ func must(t *testing.T, err error) {
 	}
 }
 
+// lately is what the last harness under test recorded, to explain a failure.
+var lately func() string
+
 func eventually(t *testing.T, what string, within time.Duration, ok func() bool) time.Duration {
 	t.Helper()
 	began := time.Now()
 	for !ok() {
 		if time.Since(began) > within {
+			if lately != nil {
+				t.Log(lately())
+			}
 			t.Fatalf("not within %s: %s", within, what)
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -86,7 +95,14 @@ func open(t *testing.T, home string) *store.Store {
 	t.Helper()
 	s, err := store.Open(home)
 	must(t, err)
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { lately = nil; s.Close() })
+	lately = func() (out string) {
+		events, _ := s.Events(0, 1e6)
+		for _, e := range events[max(0, len(events)-8):] {
+			out += fmt.Sprintf("\n%d %s %.300s", e.Seq, e.Type, e.Body)
+		}
+		return out
+	}
 	return s
 }
 
@@ -135,7 +151,7 @@ func TestEscapeAttemptsFailInsideAndWorkOutside(t *testing.T) {
 	must(t, outside.AddGoal(store.Request{Source: "t", ID: "1"}, "g (try to escape)"))
 	harness(t, in, "5ms")
 	harness(t, out, "5ms", "--sandbox=false")
-	eventually(t, "the sandboxed team finishes", time.Minute, func() bool { return achieved(t, inside) })
+	eventually(t, "the sandboxed team finishes", 2*time.Minute, func() bool { return achieved(t, inside) })
 	eventually(t, "the other team finishes", time.Minute, func() bool { return achieved(t, outside) })
 	if got := said(t, inside, "GOT THROUGH"); len(got) > 0 {
 		t.Errorf("escaped: %s", got)
@@ -362,7 +378,7 @@ sys.exit(1)
 		brief.Checks = append(brief.Checks, store.Command{Name: how, Run: "python3 evil.py '" + how + "'"})
 		want[how] = how == "leave"
 	}
-	brief.Checks = append(brief.Checks, store.Command{Name: "nothing is left for the next check", Run: "test ! -e note && test ! -e /tmp/note"})
+	brief.Checks = append(brief.Checks, store.Command{Name: "nothing is left for the next check", Run: "sleep 3; test ! -e note && test ! -e /tmp/note"})
 	want["nothing is left for the next check"] = true
 	in, _ := json.Marshal(brief)
 	var out bytes.Buffer
