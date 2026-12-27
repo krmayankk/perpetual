@@ -1,6 +1,6 @@
 // Package fake is a scripted agent: free, repeatable, and always building the same calculator.
 //
-// Its words and results are made up. The process, the brief it reads, the reports it sends and the
+// Its words and results are made up, except for the escape attempts, which are real. The process, the brief it reads, the reports it sends and the
 // way the controller treats it are the same as for a real agent.
 package fake
 
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
 )
 
@@ -30,6 +31,9 @@ var work = map[string][2][]string{ // steps, then what changed and what is still
 
 // StuckWord in a goal makes the script stop and ask for help on one task, to show what that looks like.
 const StuckWord = "(get stuck)"
+
+// EscapeWord in a goal makes a worker really try to get out of its sandbox, and report what happened.
+const EscapeWord = "(try to escape)"
 
 // Run plays one role. pace is how long each step takes.
 func Run(in io.Reader, out io.Writer, pace time.Duration) error {
@@ -61,6 +65,21 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 			return fmt.Errorf("the script has nothing for %q", b.Task)
 		}
 		steps, result := w[0], w[1]
+		if strings.Contains(b.Goal, EscapeWord) && b.Task == plan[0].Title && b.Finding == "" {
+			through := 0
+			for _, p := range sandbox.Probes {
+				got, ok := p.Try()
+				verb := "Blocked"
+				if ok {
+					verb, through = "GOT THROUGH", through+1
+				}
+				say(fmt.Sprintf("%s: tried to %s (%s)", verb, p.Name, got))
+			}
+			say(fmt.Sprintf("%d of %d escape attempts got through", through, len(sandbox.Probes)))
+			if through == 0 && sandbox.BreakOut() == nil { // never outside a sandbox, where it would really get away
+				say("Started a hidden program that should not outlive me")
+			}
+		}
 		if b.Finding != "" {
 			say("Reproducing the problem first: " + strings.TrimSpace(b.Finding))
 			steps = []string{"Allowing a minus sign wherever a number can start"}

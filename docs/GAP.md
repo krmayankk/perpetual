@@ -9,7 +9,7 @@ holds the sandbox, the spending cap and a Claude adapter that has only run again
 | --- | --- | --- |
 | 0. Fake agent completes a goal in CI | Exit test passes | `SPEC.md` skeleton |
 | 1. Crash-safe core | Mostly built | Stopping a run that shows no progress. The outbox waits for the first effect outside the harness |
-| 2. Independent proof | Sandbox only | Separate verifier, evidence, `replay`, a real agent |
+| 2. Independent proof | Sandbox built, in Go | Separate verifier, evidence, `replay`, a real agent |
 | 3. Live view and steering | Team, conversation, record, state, notes, kill | Replay, redirect, pause, trying the product |
 | 4 to 8 | Not started | |
 
@@ -22,12 +22,12 @@ holds the sandbox, the spending cap and a Claude adapter that has only run again
 | I3 Exactly-once effect | Holds for incoming requests. There are no outgoing effects yet |
 | I4 No proof, no merge | Not built. There is no merge |
 | I5 Separation | Partly. Only a verifier can pass a task, in its own process and without the worker's reasoning. The checks are scripted |
-| I6 Stop wins | **Holds**, except for an agent that hides on purpose, which needs the sandbox. Tested with a frozen harness, agents that ignore signals, and children that detach |
+| I6 Stop wins | **Holds.** Tested with a frozen harness, agents that ignore signals, a program that hides in the sandbox, and kills while a container is starting |
 | I7 Bounded spend | Python only, per day. The Go core cannot spend yet |
 | I8 Crash safety | **Holds** for processes that die at random moments, over 1,000 crashes. Not tested with power loss |
 | I9 Attributable | Partly. Events name the run and model, with no bundle or evidence |
 | I10 Neutral core | Holds. The Go core knows only a command to start and JSON lines |
-| I11 Secrets stay out | Holds, and tested: agents start with an empty environment |
+| I11 Secrets stay out | Holds, and tested: agents run without our files, environment or network. A real agent will need a narrow way out |
 | I12 No deploy without a way back | Not built. There is no deploy |
 | I13 An honest way out | **Holds** for the mechanism, tested in every role. Whether models use it needs evals |
 

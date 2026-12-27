@@ -21,15 +21,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
 )
 
 // Agent is one place in the team. Its command is started afresh for every run: it reads one
 // brief from stdin as a line of JSON, and writes reports to stdout, one JSON object per line.
 type Agent struct {
-	Name    string   `json:"name"`
-	Role    string   `json:"role"`
-	Command []string `json:"-"`
+	Name    string           `json:"name"`
+	Role    string           `json:"role"`
+	Command []string         `json:"-"`
+	Sandbox *sandbox.Sandbox `json:"sandbox"` // nil runs it as an ordinary process: scripted agents only
 }
 
 type Controller struct {
@@ -79,7 +81,8 @@ func (c *Controller) Run(ctx context.Context) error {
 
 // recover puts back the tasks of runs that were alive when the controller last stopped.
 func (c *Controller) recover() error {
-	if err := endAll(c.Store, func(int64) bool { return true }); err != nil {
+	every := func(int64) bool { return true }
+	if err := errors.Join(endAll(c.Store, every), sandbox.Remove(c.Store.Home, every)); err != nil {
 		return err
 	}
 	running, err := c.Store.Running()
@@ -137,8 +140,14 @@ func (c *Controller) step() error {
 
 // work runs one agent process from start to end. It closes started once p.kill is usable.
 func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan struct{}) {
-	cmd := exec.Command(a.Command[0], a.Command[1:]...)
-	cmd.Env = append(slices.Clone(c.Env), tag(c.Store)+strconv.FormatInt(g.Run, 10))
+	mark, command := tag(c.Store)+strconv.FormatInt(g.Run, 10), a.Command
+	env := append(slices.Clone(c.Env), mark)
+	if a.Sandbox != nil {
+		command = a.Sandbox.Command(g.Run, env, a.Command)
+		env = append(os.Environ(), mark) // for the docker command itself, not for what runs inside
+	}
+	cmd := exec.Command(command[0], command[1:]...)
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.WaitDelay = time.Second
 	var stderr tail
@@ -167,7 +176,12 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 	defer func() {
 		p.kill()
 		cmd.Wait()
-		endAll(c.Store, func(run int64) bool { return run == g.Run }) // whatever it left behind
+		// Whatever it left behind.
+		mine := func(run int64) bool { return run == g.Run }
+		endAll(c.Store, mine)
+		if a.Sandbox != nil {
+			sandbox.Remove(c.Store.Home, mine)
+		}
 	}()
 
 	// The agent does nothing until it has its brief, and gets that only if the run is still wanted.
@@ -243,12 +257,17 @@ func EndCancelled(s *store.Store) error {
 	if err != nil {
 		return err
 	}
-	return endAll(s, func(run int64) bool { return slices.Contains(stopped, run) })
+	if len(stopped) == 0 {
+		return nil
+	}
+	match := func(run int64) bool { return slices.Contains(stopped, run) }
+	// First the processes, straight through the kernel, so this does not depend on Docker answering.
+	return errors.Join(endAll(s, match), sandbox.Remove(s.Home, match))
 }
 
 // tag starts the environment variable that marks every process of a run. Children inherit it, so
-// they are found even after leaving the agent's process group. An agent that wipes its own
-// environment on purpose escapes; holding those is the sandbox's job.
+// they are found even after leaving the agent's process group. One that wipes its environment is
+// not found, but in a sandbox it still ends: the kernel ends a container with its first process.
 func tag(s *store.Store) string { return "PERPETUAL_RUN=" + s.Home + "#" }
 
 // endAll ends every process of the runs that match, looking again until none is left, because a

@@ -366,7 +366,7 @@ function drawDrawer() {
     out.push(el("h2", "", "", whoSpan(a)));
     if (!r) out.push(el("p", "dim", "It hasn't been given anything yet."));
     else {
-      out.push(facts([["Run", r.id], ["Status", r.state === "running" ? "Working" : r.state], ["Why it ended", r.why], ["Doing now", r.state === "running" && r.says]]),
+      out.push(facts([["Run", r.id], ["Status", r.state === "running" ? "Working" : r.state], ["Why it ended", r.why], ["Runs in", team.find(x => x.name === a)?.sandbox ? "Its own container: no network, none of your files or keys, no extra rights" : "An ordinary process, with no sandbox"], ["Doing now", r.state === "running" && r.says]]),
         el("h2", "", "What it was told"), facts([["Goal", r.brief.goal], ["Task", r.brief.task], ["Prove that", r.brief.proof], ["Attempt", r.brief.attempt], ["Last time", r.brief.finding], ["Your notes", r.brief.notes?.join("\n")], ["Rules", r.brief.rules]]),
         el("h2", "", "What was said"), ...messages(events.filter(e => e.run === r.id)));
       const past = [...runs.values()].filter(x => x.agent === a && x.id !== r.id).reverse();
@@ -394,7 +394,7 @@ function drawNeeds() {
 // --- Frame ---
 function draw() {
   const busy = [...runs.values()].filter(r => r.state === "running").length, stuck = [...tasks.values()].filter(t => t.state === "blocked").length;
-  $("sum").textContent = `${busy} of ${team.length} agents working, scripted, $0.00` + (stuck ? `, ${stuck} waiting for you` : "");
+  $("sum").textContent = `${busy} of ${team.length} agents working, scripted, ${team.some(a => a.sandbox) ? "each in its own sandbox" : "not sandboxed"}, $0.00` + (stuck ? `, ${stuck} waiting for you` : "");
   $("kill").textContent = halted ? "Let work in again" : "Stop everything"; $("kill").className = halted ? "primary" : "stop";
   $("banner").textContent = halted ? "Everything is stopped. New goals are refused until you let work in again." : "";
   const active = goals.get(chosen)?.state === "active"; $("note").disabled = $("stopgoal").disabled = !active;

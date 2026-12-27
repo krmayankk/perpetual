@@ -1,0 +1,136 @@
+// Package sandbox runs each agent in a container of its own: no network, none of our files or
+// keys, no extra rights, and limits on what it can use up.
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+//go:embed Dockerfile
+var dockerfile []byte
+
+// Binary is where this program is found inside the sandbox. Nothing else of ours is there.
+const Binary = "/perpetual"
+
+// Sandbox starts containers for the harness whose data is in Home.
+type Sandbox struct {
+	home, image, binary string
+}
+
+func hash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:8]) }
+
+// Open checks that Docker works and builds the image the first time. binary is this program.
+func Open(home, binary string) (*Sandbox, error) {
+	if out, err := exec.Command("docker", "version", "-f", "{{.Server.Version}}").CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("the sandbox needs Docker, which did not answer: %s", bytes.TrimSpace(out))
+	}
+	image := "perpetual-sandbox:" + hash(dockerfile)
+	if exec.Command("docker", "image", "inspect", image).Run() != nil {
+		fmt.Println("Building the sandbox image. This happens once and takes a few minutes.")
+		build := exec.Command("docker", "build", "-t", image, "-")
+		build.Stdin, build.Stderr = bytes.NewReader(dockerfile), os.Stderr
+		if err := build.Run(); err != nil {
+			return nil, fmt.Errorf("could not build the sandbox image: %w", err)
+		}
+	}
+	return &Sandbox{home, image, binary}, nil
+}
+
+// Command returns the command that runs an agent in a new container. env is everything the
+// agent's environment contains.
+func (s *Sandbox) Command(run int64, env, agent []string) []string {
+	args := []string{"docker", "run", "-i", "--rm", "--pull", "never", "--log-driver", "none",
+		"--label", "perpetual.home=" + hash([]byte(s.home)), "--label", fmt.Sprint("perpetual.run=", run),
+		"--network", "none", "--dns", "127.0.0.1", // or Docker copies in the address of our name server
+		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--pids-limit", "512", "--memory", "2g", "--memory-swap", "2g", "--cpus", "2", "--ulimit", "core=0",
+		"--read-only", "--tmpfs", "/tmp:exec,size=512m,mode=1777", "--tmpfs", "/work:exec,size=1g,mode=1777", "-w", "/work", "-e", "HOME=/tmp",
+		"--mount", "type=bind,readonly,src=" + s.binary + ",dst=" + Binary}
+	for _, v := range env {
+		args = append(args, "-e", v)
+	}
+	return append(append(args, s.image, Binary, "inside"), agent...)
+}
+
+// Inside is the first process of the container. It passes input on to the agent and ends when the
+// agent does. It also ends when the harness goes away, which closes the input, and the kernel then
+// ends everything else in the container.
+func Inside(agent []string) error {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	path, err := exec.LookPath(agent[0])
+	if err != nil {
+		return err
+	}
+	pid, err := syscall.ForkExec(path, agent, &syscall.ProcAttr{Env: os.Environ(), Files: []uintptr{r.Fd(), 1, 2}})
+	if err != nil {
+		return err
+	}
+	r.Close()
+	go func() {
+		buf := make([]byte, 64<<10)
+		for {
+			n, err := os.Stdin.Read(buf)
+			w.Write(buf[:n]) // fails if the agent stopped reading, which is its own business
+			if err != nil {
+				os.Exit(1)
+			}
+		}
+	}()
+
+	for { // the first process also has to collect every orphan
+		var status syscall.WaitStatus
+		switch got, err := syscall.Wait4(-1, &status, 0, nil); {
+		case err != nil && err != syscall.EINTR:
+			return err
+		case got == pid && status.Signaled():
+			os.Exit(128 + int(status.Signal()))
+		case got == pid:
+			os.Exit(status.ExitStatus())
+		}
+	}
+}
+
+// Remove clears away the containers of the runs that match. Their processes should be dead already;
+// this catches a container that was still being created. Without Docker there is nothing to clear.
+func Remove(home string, match func(run int64) bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	for {
+		out, err := exec.CommandContext(ctx, "docker", "ps", "-a", "--filter", "label=perpetual.home="+hash([]byte(home)),
+			"--format", `{{.ID}} {{.Label "perpetual.run"}}`).Output()
+		if ctx.Err() != nil {
+			return errors.New("the agents were ended, but Docker is not answering, so an empty container may be left")
+		}
+		if err != nil {
+			return nil // no Docker here, or it is not running
+		}
+		var ids []string
+		for _, line := range strings.Split(string(out), "\n") {
+			id, run, _ := strings.Cut(line, " ")
+			if n, err := strconv.ParseInt(run, 10, 64); err == nil && match(n) {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		// Fails harmlessly for those that are being removed already, so look again.
+		exec.CommandContext(ctx, "docker", append([]string{"rm", "-f"}, ids...)...).Run()
+		time.Sleep(10 * time.Millisecond)
+	}
+}

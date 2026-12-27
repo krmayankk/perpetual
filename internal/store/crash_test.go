@@ -111,7 +111,7 @@ func crashLane(t *testing.T, binary string, crashes int, seed int64, cut, killed
 		if last {
 			pace = "2ms"
 		}
-		serve := exec.Command(binary, "serve", "--port", "0", "--pace", pace)
+		serve := exec.Command(binary, "serve", "--sandbox=false", "--port", "0", "--pace", pace)
 		serve.Env = append(os.Environ(), "PERPETUAL_HOME="+home)
 		out, err := serve.StdoutPipe()
 		must(t, err)
