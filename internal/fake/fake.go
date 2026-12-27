@@ -1,7 +1,8 @@
 // Package fake is a scripted agent: free, repeatable, and always building the same calculator.
 //
-// Its words and results are made up, except for the escape attempts, which are real. The process, the brief it reads, the reports it sends and the
-// way the controller treats it are the same as for a real agent.
+// Its words and results are made up, except for the escape attempts, which are real. The process,
+// the brief it reads, the reports it sends and the way the controller treats it are the same as
+// for a real agent.
 package fake
 
 import (
