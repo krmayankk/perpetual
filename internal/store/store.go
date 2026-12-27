@@ -54,9 +54,16 @@ type Event struct {
 	Body      json.RawMessage `json:"body"`
 }
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db   *sql.DB
+	Home string // absolute
+}
 
 func Open(home string) (*Store, error) {
+	home, err := filepath.Abs(home)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return nil, err
 	}
@@ -72,7 +79,7 @@ func Open(home string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db}, nil
+	return &Store{db, home}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -365,12 +372,12 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 
 // Attach records which process a run is. If the run was stopped meanwhile it returns ErrStale,
 // and the process must not be told to begin.
-func (s *Store) Attach(g *Grant, pid int, born int64) error {
+func (s *Store) Attach(g *Grant, pid int) error {
 	return s.write(func(t *tx) error {
 		if _, err := t.held(g.Run, g.Fence); err != nil {
 			return err
 		}
-		t.do(`UPDATE run SET pid = ?, born = ? WHERE id = ?`, pid, born, g.Run)
+		t.do(`UPDATE run SET pid = ? WHERE id = ?`, pid, g.Run)
 		return nil
 	})
 }

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,14 +79,9 @@ func (c *Controller) Run(ctx context.Context) error {
 
 // recover puts back the tasks of runs that were alive when the controller last stopped.
 func (c *Controller) recover() error {
-	left, err := c.Store.Processes("running")
-	if err != nil {
+	if err := endAll(c.Store, func(int64) bool { return true }); err != nil {
 		return err
 	}
-	for _, p := range left {
-		end(p)
-	}
-	EndCancelled(c.Store)
 	running, err := c.Store.Running()
 	for run := range running {
 		err = errors.Join(err, c.Store.Fail(run, "lost", "the harness restarted"))
@@ -142,7 +138,7 @@ func (c *Controller) step() error {
 // work runs one agent process from start to end. It closes started once p.kill is usable.
 func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan struct{}) {
 	cmd := exec.Command(a.Command[0], a.Command[1:]...)
-	cmd.Env = c.Env
+	cmd.Env = append(slices.Clone(c.Env), tag(c.Store)+strconv.FormatInt(g.Run, 10))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.WaitDelay = time.Second
 	var stderr tail
@@ -171,10 +167,11 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 	defer func() {
 		p.kill()
 		cmd.Wait()
+		endAll(c.Store, func(run int64) bool { return run == g.Run }) // whatever it left behind
 	}()
 
 	// The agent does nothing until it has its brief, and gets that only if the run is still wanted.
-	if err := c.Store.Attach(g, pid, born(pid)); err != nil {
+	if err := c.Store.Attach(g, pid); err != nil {
 		return
 	}
 	if err := json.NewEncoder(stdin).Encode(g.Brief); err != nil {
@@ -242,29 +239,48 @@ func (c *Controller) renew(g *store.Grant, p *process, stop chan struct{}) {
 // EndCancelled ends the processes of stopped runs. It needs only the database, so `perpetual kill`
 // works when the harness itself is stuck.
 func EndCancelled(s *store.Store) error {
-	stopped, err := s.Processes("cancelled")
-	for _, p := range stopped {
-		end(p)
-	}
-	return err
-}
-
-func end(p store.Process) {
-	if b := born(p.Pid); b != 0 && b == p.Born {
-		syscall.Kill(-p.Pid, syscall.SIGKILL)
-	}
-}
-
-// born returns when a process started, in clock ticks since boot, or 0 if it is gone.
-func born(pid int) int64 {
-	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	stopped, err := s.Runs("cancelled")
 	if err != nil {
-		return 0
+		return err
 	}
-	// The second field is the program name, which may contain spaces.
-	fields := strings.Fields(string(raw[bytes.LastIndexByte(raw, ')')+1:]))
-	n, _ := strconv.ParseInt(fields[19], 10, 64)
-	return n
+	return endAll(s, func(run int64) bool { return slices.Contains(stopped, run) })
+}
+
+// tag starts the environment variable that marks every process of a run. Children inherit it, so
+// they are found even after leaving the agent's process group. An agent that wipes its own
+// environment on purpose escapes; holding those is the sandbox's job.
+func tag(s *store.Store) string { return "PERPETUAL_RUN=" + s.Home + "#" }
+
+// endAll ends every process of the runs that match, looking again until none is left, because a
+// process may start another while we look.
+func endAll(s *store.Store, match func(run int64) bool) error {
+	mark := []byte(tag(s))
+	for range 100 {
+		found := false
+		dirs, err := os.ReadDir("/proc")
+		if err != nil {
+			return err
+		}
+		for _, d := range dirs {
+			pid, err := strconv.Atoi(d.Name())
+			if err != nil || pid == os.Getpid() {
+				continue
+			}
+			env, _ := os.ReadFile("/proc/" + d.Name() + "/environ") // empty if it is another user's, or already dead
+			for _, v := range bytes.Split(env, []byte{0}) {
+				id, ours := bytes.CutPrefix(v, mark)
+				if run, err := strconv.ParseInt(string(id), 10, 64); ours && err == nil && match(run) {
+					syscall.Kill(pid, syscall.SIGKILL)
+					found = true
+				}
+			}
+		}
+		if !found {
+			return nil
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return errors.New("some agent processes will not end")
 }
 
 // tail keeps the last part of what is written to it.
