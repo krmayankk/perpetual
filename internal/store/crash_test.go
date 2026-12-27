@@ -116,6 +116,7 @@ func crashLane(t *testing.T, binary string, crashes int, seed int64, cut, killed
 		out, err := serve.StdoutPipe()
 		must(t, err)
 		must(t, serve.Start())
+		t.Cleanup(func() { serve.Process.Kill() }) // if the test fails first
 		life := time.Duration(rng.Int63n(int64(250 * time.Millisecond)))
 		if last {
 			life = time.Minute
@@ -169,6 +170,20 @@ func crashLane(t *testing.T, binary string, crashes int, seed int64, cut, killed
 		answer(t, home, i)
 		if !last && confirmed && strings.Count(types(before), " goal.achieved") == asked {
 			asked, confirmed = asked+1, false
+		}
+	}
+	// What was built is whole, and works.
+	for goal := 1; goal <= asked; goal++ {
+		out := filepath.Join(t.TempDir(), "out")
+		script := `git clone -q "$1" "$2" && cd "$2" && git fsck --strict && python3 calc.py "2 * (3 - -4)"`
+		raw, err := exec.Command("bash", "-c", script, "-", filepath.Join(home, "projects", fmt.Sprint(goal)+".git"), out).CombinedOutput()
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(string(raw)), "14") {
+			t.Fatalf("goal %d: %v %s", goal, err, raw)
+		}
+	}
+	for _, dir := range []string{"packs", "scratch"} {
+		if left, _ := os.ReadDir(filepath.Join(home, dir)); len(left) > 0 {
+			t.Errorf("%d things left in %s", len(left), dir)
 		}
 	}
 	history := types(before)

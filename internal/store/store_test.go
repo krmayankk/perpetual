@@ -46,9 +46,10 @@ func accept(t *testing.T, s *Store, g *Grant, r Report) {
 }
 
 var (
-	plan = Report{Type: "plan", Tasks: []Draft{{Key: "a", Title: "A", Proof: "a works"},
-		{Key: "b", Title: "B", Proof: "b works", After: []string{"a"}}}}
-	pass = Report{Type: "verdict", Pass: true, Checks: []Check{{Name: "c", OK: true}}}
+	checks = []Command{{Name: "c", Run: "true"}}
+	plan   = Report{Type: "plan", Tasks: []Draft{{Key: "a", Title: "A", Proof: "a works", Checks: checks},
+		{Key: "b", Title: "B", Proof: "b works", Checks: checks, After: []string{"a"}}}}
+	pass = Report{Type: "verdict", Pass: true, Work: "v", Checks: []Check{{Name: "c", OK: true}}}
 	fail = Report{Type: "verdict", Checks: []Check{{Name: "c", Output: "boom"}}}
 )
 
@@ -71,19 +72,19 @@ func TestAGoalIsPlannedBuiltRejectedFixedAndAchieved(t *testing.T) {
 	if g, _ := s.Next("worker-2", "worker", time.Minute); g != nil {
 		t.Fatal("B started before A was verified")
 	}
-	accept(t, s, a, Report{Type: "handoff"})
+	accept(t, s, a, Report{Type: "handoff", Work: "w"})
 	accept(t, s, next(t, s, "verifier"), fail)
 	again := next(t, s, "worker")
 	if again.Task != a.Task || again.Brief.Attempt != 2 || !strings.Contains(again.Brief.Finding, "boom") {
 		t.Fatalf("the worker was not told what went wrong: %+v", again.Brief)
 	}
-	accept(t, s, again, Report{Type: "handoff"})
+	accept(t, s, again, Report{Type: "handoff", Work: "w"})
 	check := next(t, s, "verifier")
 	if check.Brief.Finding != "" {
 		t.Fatal("the verifier should not see past findings")
 	}
 	accept(t, s, check, pass)
-	accept(t, s, next(t, s, "worker"), Report{Type: "handoff"})
+	accept(t, s, next(t, s, "worker"), Report{Type: "handoff", Work: "w"})
 	accept(t, s, next(t, s, "verifier"), pass)
 	if got := state(t, s, "goal", 1); got != "achieved" {
 		t.Fatal(got)
@@ -97,7 +98,7 @@ func TestI1AtomicHistory(t *testing.T) {
 	before, _ := s.Events(0, 1000)
 	_, err := s.db.Exec(`CREATE TRIGGER sabotage BEFORE UPDATE OF state ON run BEGIN SELECT RAISE(ABORT, 'disk on fire'); END`)
 	must(t, err)
-	if _, err := s.Accept(g.Run, g.Fence, Report{Type: "handoff"}); err == nil {
+	if _, err := s.Accept(g.Run, g.Fence, Report{Type: "handoff", Work: "w"}); err == nil {
 		t.Fatal("expected the write to fail")
 	}
 	after, _ := s.Events(0, 1000)
@@ -127,7 +128,7 @@ func TestI2OneHolder(t *testing.T) {
 	slow, err := s.Next("worker-1", "worker", time.Millisecond)
 	must(t, err)
 	time.Sleep(5 * time.Millisecond)
-	if _, err := s.Accept(slow.Run, slow.Fence, Report{Type: "handoff"}); !errors.Is(err, ErrStale) {
+	if _, err := s.Accept(slow.Run, slow.Fence, Report{Type: "handoff", Work: "w"}); !errors.Is(err, ErrStale) {
 		t.Fatal("an expired lease still worked:", err)
 	}
 	must(t, s.Fail(slow.Run, "lost", "went quiet"))
@@ -136,11 +137,11 @@ func TestI2OneHolder(t *testing.T) {
 		t.Fatalf("%+v then %+v", slow, quick)
 	}
 	for _, fence := range []int64{slow.Fence, quick.Fence} {
-		if _, err := s.Accept(slow.Run, fence, Report{Type: "handoff"}); !errors.Is(err, ErrStale) {
+		if _, err := s.Accept(slow.Run, fence, Report{Type: "handoff", Work: "w"}); !errors.Is(err, ErrStale) {
 			t.Fatal("the former holder's result was accepted:", err)
 		}
 	}
-	accept(t, s, quick, Report{Type: "handoff"})
+	accept(t, s, quick, Report{Type: "handoff", Work: "w"})
 }
 
 func TestI2ManyAgentsAskingAtOnceNeverShareATask(t *testing.T) {
@@ -205,10 +206,10 @@ func TestI5Separation(t *testing.T) {
 			t.Errorf("a worker sent %q: %v", r.Type, err)
 		}
 	}
-	accept(t, s, w, Report{Type: "handoff"})
+	accept(t, s, w, Report{Type: "handoff", Work: "w"})
 	v := next(t, s, "verifier")
 	lie := Report{Type: "verdict", Pass: true, Checks: fail.Checks}
-	for _, r := range []Report{lie, {Type: "verdict", Pass: true}} {
+	for _, r := range []Report{lie, {Type: "verdict", Pass: true, Work: "v"}, {Type: "verdict", Pass: true, Checks: pass.Checks}} {
 		if _, err := s.Accept(v.Run, v.Fence, r); !errors.Is(err, ErrInvalid) {
 			t.Errorf("a pass without passing checks was accepted: %v", err)
 		}
@@ -217,10 +218,12 @@ func TestI5Separation(t *testing.T) {
 
 func TestBadPlansLeaveNothingBehind(t *testing.T) {
 	for name, tasks := range map[string][]Draft{
-		"empty":    nil,
-		"no proof": {{Key: "a", Title: "A"}},
-		"loop":     {{Key: "a", Title: "A", Proof: "p", After: []string{"b"}}, {Key: "b", Title: "B", Proof: "p", After: []string{"a"}}},
-		"same key": {{Key: "a", Title: "A", Proof: "p"}, {Key: "a", Title: "B", Proof: "p"}},
+		"empty":       nil,
+		"no check":    {{Key: "a", Title: "A", Proof: "p"}},
+		"blank check": {{Key: "a", Title: "A", Proof: "p", Checks: []Command{{Name: "x", Run: " "}}}},
+		"no proof":    {{Key: "a", Title: "A", Checks: checks}},
+		"loop":        {{Key: "a", Title: "A", Proof: "p", Checks: checks, After: []string{"b"}}, {Key: "b", Title: "B", Proof: "p", Checks: checks, After: []string{"a"}}},
+		"same key":    {{Key: "a", Title: "A", Proof: "p", Checks: checks}, {Key: "a", Title: "B", Proof: "p", Checks: checks}},
 	} {
 		s := open(t)
 		must(t, s.AddGoal(Request{"t", "1"}, "g"))
@@ -236,12 +239,57 @@ func TestBadPlansLeaveNothingBehind(t *testing.T) {
 	}
 }
 
+// I4: only what was checked becomes the project, and only together with everything verified before it.
+func TestI4WhatWasCheckedIsWhatCounts(t *testing.T) {
+	s := open(t)
+	must(t, s.AddGoal(Request{"t", "1"}, "g"))
+	accept(t, s, next(t, s, "planner"), Report{Type: "plan", Tasks: []Draft{{Key: "a", Title: "A", Proof: "p", Checks: checks}, {Key: "b", Title: "B", Proof: "p", Checks: checks}}})
+	a, b := next(t, s, "worker"), next(t, s, "worker")
+	accept(t, s, a, Report{Type: "handoff", Work: "a"})
+	accept(t, s, b, Report{Type: "handoff", Work: "b"})
+	va, vb := next(t, s, "verifier"), next(t, s, "verifier")
+	if va.Work != "a" || vb.Work != "b" || va.Head != "" {
+		t.Fatalf("%+v %+v", va, vb)
+	}
+	accept(t, s, va, Report{Type: "verdict", Pass: true, Work: "a", Checks: pass.Checks})
+	accept(t, s, vb, Report{Type: "verdict", Pass: true, Work: "b", Checks: pass.Checks}) // checked without a
+	if state(t, s, "task", b.Task) != "submitted" {
+		t.Fatal("work counted that was never checked together with the rest")
+	}
+	vb = next(t, s, "verifier")
+	if vb.Head != "a" || vb.Brief.Attempt != 1 || len(vb.Brief.Keep) != 1 || len(va.Brief.Keep) != 0 {
+		t.Fatalf("%+v", vb)
+	}
+	must(t, s.Clashed(vb, []string{"f"}))
+	again := next(t, s, "worker")
+	if again.Work != "" || again.Brief.Attempt != 1 || !strings.Contains(again.Brief.Finding, "in f") {
+		t.Fatalf("%+v", again)
+	}
+	accept(t, s, again, Report{Type: "handoff", Work: "b2"})
+	accept(t, s, next(t, s, "verifier"), Report{Type: "verdict", Pass: true, Work: "ab", Checks: pass.Checks})
+	if heads, _ := s.Heads(); heads[1] != "ab" || state(t, s, "goal", 1) != "achieved" {
+		t.Fatal(heads)
+	}
+}
+
+func TestDataFromBeforeFilesStillOpens(t *testing.T) {
+	s := planned(t)
+	for _, q := range []string{`ALTER TABLE goal DROP COLUMN head`, `ALTER TABLE task DROP COLUMN checks`, `ALTER TABLE task DROP COLUMN work`, `ALTER TABLE run DROP COLUMN base`} {
+		_, err := s.db.Exec(q)
+		must(t, err)
+	}
+	old, err := Open(s.Home)
+	must(t, err)
+	defer old.Close()
+	next(t, old, "worker")
+}
+
 // I6: after a kill commits, nothing starts and no result counts.
 func TestI6StopWins(t *testing.T) {
 	s := planned(t)
 	w := next(t, s, "worker")
 	must(t, s.Kill(Request{"t", "k"}, 0))
-	if _, err := s.Accept(w.Run, w.Fence, Report{Type: "handoff"}); !errors.Is(err, ErrStale) {
+	if _, err := s.Accept(w.Run, w.Fence, Report{Type: "handoff", Work: "w"}); !errors.Is(err, ErrStale) {
 		t.Fatal("a stopped run's result counted:", err)
 	}
 	if err := s.Attach(w, 1); !errors.Is(err, ErrStale) {
@@ -280,7 +328,7 @@ func TestStuckAsksTheOwnerAndTheAnswerPutsItBack(t *testing.T) {
 	for i, step := range []struct {
 		role string
 		then Report
-	}{{"planner", plan}, {"worker", Report{Type: "handoff"}}, {"verifier", pass}} {
+	}{{"planner", plan}, {"worker", Report{Type: "handoff", Work: "w"}}, {"verifier", pass}} {
 		g := next(t, s, step.role)
 		if !strings.Contains(g.Brief.Rules, "safe, lawful and honest") || !strings.Contains(g.Brief.Rules, "stuck") {
 			t.Fatal("the rules are missing from the brief")
@@ -313,7 +361,7 @@ func TestStuckAsksTheOwnerAndTheAnswerPutsItBack(t *testing.T) {
 func TestRejectedTooOftenGoesBackToTheWorkerOnceAnswered(t *testing.T) {
 	s := planned(t)
 	for range maxStrikes {
-		accept(t, s, next(t, s, "worker"), Report{Type: "handoff"})
+		accept(t, s, next(t, s, "worker"), Report{Type: "handoff", Work: "w"})
 		accept(t, s, next(t, s, "verifier"), fail)
 	}
 	must(t, s.Answer(Request{"a", "1"}, 2, "try again"))
@@ -367,7 +415,7 @@ func TestEventsAloneExplainTheState(t *testing.T) {
 				}
 			case len(live) > 0:
 				g := live[rng.Intn(len(live))] // often one that already ended
-				r := map[string]Report{"planner": plan, "worker": {Type: "handoff"}, "verifier": pass}[g.Brief.Role]
+				r := map[string]Report{"planner": plan, "worker": {Type: "handoff", Work: "w"}, "verifier": pass}[g.Brief.Role]
 				if g.Brief.Role == "verifier" && rng.Intn(2) == 0 {
 					r = fail
 				}

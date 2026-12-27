@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // pure Go, so the harness stays one static binary
@@ -30,6 +31,7 @@ var Rules string
 const (
 	maxStrikes = 3  // then the task waits for a person
 	maxTasks   = 50 // in one plan
+	maxChecks  = 20 // for one task
 )
 
 var (
@@ -78,6 +80,20 @@ func Open(home string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, err
+	}
+	// Data from before the agents had files.
+	for _, c := range [][2]string{{"goal", "head TEXT NOT NULL DEFAULT ''"}, {"task", "checks TEXT NOT NULL DEFAULT '[]'"},
+		{"task", "work TEXT NOT NULL DEFAULT ''"}, {"run", "base TEXT NOT NULL DEFAULT ''"}} {
+		var have bool
+		name, _, _ := strings.Cut(c[1], " ")
+		err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, c[0], name).Scan(&have)
+		if err == nil && !have {
+			_, err = db.Exec(`ALTER TABLE ` + c[0] + ` ADD COLUMN ` + c[1])
+		}
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	return &Store{db, home}, nil
 }
@@ -212,7 +228,7 @@ func (s *Store) AddGoal(r Request, text string) error {
 		var goal int64
 		t.get(`INSERT INTO goal (text) VALUES (?) RETURNING id`, []any{text}, &goal)
 		event := t.emit(Event{Type: "goal.added", Actor: "human", Recipient: "controller", Goal: goal}, body{"text": text})
-		t.addTask(goal, "plan", "Plan the work", "Every task has one outcome and a way to prove it", event, nil)
+		t.addTask(goal, "plan", Draft{Title: "Plan the work", Proof: "Every task has one outcome and a way to prove it"}, event, nil)
 		return event, nil
 	})
 }
@@ -294,20 +310,24 @@ func (s *Store) Release(r Request) error {
 
 // Brief is everything an agent is told. An agent has no other way to learn about the project.
 type Brief struct {
-	Role    string   `json:"role"`
-	Goal    string   `json:"goal"`
-	Task    string   `json:"task"`
-	Proof   string   `json:"proof"`
-	Attempt int64    `json:"attempt"`
-	Finding string   `json:"finding,omitempty"` // why the last attempt was rejected
-	Notes   []string `json:"notes,omitempty"`   // guidance from the owner
-	Rules   string   `json:"rules"`
+	Role    string    `json:"role"`
+	Goal    string    `json:"goal"`
+	Task    string    `json:"task"`
+	Proof   string    `json:"proof"`
+	Checks  []Command `json:"checks,omitempty"` // how it will be judged
+	Keep    []Command `json:"keep,omitempty"`   // checks of finished tasks, which must still pass
+	Attempt int64     `json:"attempt"`
+	Finding string    `json:"finding,omitempty"` // why the last attempt was rejected
+	Notes   []string  `json:"notes,omitempty"`   // guidance from the owner
+	Rules   string    `json:"rules"`
 }
 
 // Grant is a run that has been given a task.
 type Grant struct {
-	Run, Task, Fence int64
-	Brief            Brief
+	Run, Task, Fence, Goal int64
+	Brief                  Brief
+	Head                   string // the commit that holds all verified work, or ""
+	Work                   string // the commit last handed over for this task, or ""
 }
 
 // What each role picks up, and the state that shows it has. A task is ready when all it builds
@@ -330,8 +350,8 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 		}
 		var g Grant
 		var goal, strikes int64
-		var cause string
-		if !t.get(`SELECT t.id, t.goal, g.text, t.title, t.proof, t.finding, t.strikes, t.cause
+		var cause, checks string
+		if !t.get(`SELECT t.id, t.goal, g.text, t.title, t.proof, t.finding, t.strikes, t.cause, t.checks, t.work, g.head
 		           FROM task t JOIN goal g ON g.id = t.goal
 		           WHERE g.state = 'active' AND t.kind = ? AND t.state = ?
 		             AND NOT EXISTS (SELECT 1 FROM task_after a JOIN task b ON b.id = a.after
@@ -339,8 +359,22 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 		           ORDER BY (SELECT count(*) FROM run r JOIN task o ON o.id = r.task
 		                     WHERE o.goal = t.goal AND r.state = 'running'), t.id
 		           LIMIT 1`, []any{want.kind, want.from},
-			&g.Task, &goal, &g.Brief.Goal, &g.Brief.Task, &g.Brief.Proof, &g.Brief.Finding, &strikes, &cause) {
+			&g.Task, &goal, &g.Brief.Goal, &g.Brief.Task, &g.Brief.Proof, &g.Brief.Finding, &strikes, &cause, &checks, &g.Work, &g.Head) {
 			return nil
+		}
+		if err := json.Unmarshal([]byte(checks), &g.Brief.Checks); err != nil {
+			return err
+		}
+		g.Goal = goal
+		if want.kind == "work" {
+			for _, id := range t.list(`SELECT id FROM task WHERE goal = ? AND kind = 'work' AND state = 'verified' ORDER BY id`, goal) {
+				var earlier []Command
+				t.get(`SELECT checks FROM task WHERE id = ?`, []any{id}, &checks)
+				if err := json.Unmarshal([]byte(checks), &earlier); err != nil {
+					return err
+				}
+				g.Brief.Keep = append(g.Brief.Keep, earlier...)
+			}
 		}
 		g.Brief.Role, g.Brief.Attempt, g.Brief.Rules = role, strikes+1, Rules
 		if role == "verifier" {
@@ -357,8 +391,8 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 		t.get(`SELECT coalesce(max(id), 0) + 1 FROM run`, nil, &g.Run)
 		event := t.emit(Event{Type: "run.started", Actor: "controller", Recipient: agent,
 			Goal: goal, Task: g.Task, Run: g.Run, Cause: cause}, body{"brief": g.Brief, "fence": g.Fence})
-		t.do(`INSERT INTO run (id, task, agent, role, fence, started) VALUES (?,?,?,?,?,?)`,
-			g.Run, g.Task, agent, role, g.Fence, event)
+		t.do(`INSERT INTO run (id, task, agent, role, fence, started, base) VALUES (?,?,?,?,?,?,?)`,
+			g.Run, g.Task, agent, role, g.Fence, event, g.Head)
 		t.do(`UPDATE lease SET run = ?, expires = ? WHERE task = ?`, g.Run, time.Now().Add(ttl).UnixMilli(), g.Task)
 		t.do(`UPDATE task SET state = ?, cause = ? WHERE id = ?`, want.to, event, g.Task)
 		grant = &g
@@ -421,17 +455,28 @@ type Report struct {
 	Text    string  `json:"text,omitempty"`
 	Tasks   []Draft `json:"tasks,omitempty"`   // plan
 	Changed string  `json:"changed,omitempty"` // handoff
+	Patch   []byte  `json:"patch,omitempty"`   // handoff: every change to the files
 	Risk    string  `json:"risk,omitempty"`    // handoff
 	Need    string  `json:"need,omitempty"`    // stuck: what would let it carry on
 	Pass    bool    `json:"pass,omitempty"`    // verdict
 	Checks  []Check `json:"checks,omitempty"`  // verdict
+
+	// The commit that was handed over, or that was checked. We fill this in: an agent cannot.
+	Work string `json:"-"`
 }
 
 type Draft struct {
-	Key   string   `json:"key"`
-	Title string   `json:"title"`
-	Proof string   `json:"proof"`
-	After []string `json:"after,omitempty"` // keys of tasks listed earlier
+	Key    string    `json:"key"`
+	Title  string    `json:"title"`
+	Proof  string    `json:"proof"`           // for people
+	Checks []Command `json:"checks"`          // for the verifier: the same, as commands
+	After  []string  `json:"after,omitempty"` // keys of tasks listed earlier
+}
+
+// Command is a check that can be run: it passes if the command, run in the project's top folder, succeeds.
+type Command struct {
+	Name string `json:"name"`
+	Run  string `json:"run"`
 }
 
 type Check struct {
@@ -463,7 +508,11 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 		case r.Type == "plan" && h.role == "planner":
 			err = t.plan(e, h, r)
 		case r.Type == "handoff" && h.role == "worker":
-			event := t.emit(e, body{"text": r.Text, "changed": r.Changed, "risk": r.Risk})
+			if r.Work == "" {
+				return fmt.Errorf("%w: a handover needs changed files", ErrInvalid)
+			}
+			event := t.emit(e, body{"text": r.Text, "changed": r.Changed, "risk": r.Risk, "work": r.Work})
+			t.do(`UPDATE task SET work = ? WHERE id = ?`, r.Work, h.task)
 			t.settle(h.task, "submitted", event)
 			t.endRun(run, "succeeded", "", event)
 		case r.Type == "verdict" && h.role == "verifier":
@@ -487,6 +536,14 @@ func (t *tx) plan(e Event, h holding, r Report) error {
 		if d.Key == "" || d.Title == "" || d.Proof == "" || ids[d.Key] != 0 {
 			return fmt.Errorf("%w: every task needs its own key, a title and a proof", ErrInvalid)
 		}
+		if len(d.Checks) == 0 || len(d.Checks) > maxChecks {
+			return fmt.Errorf("%w: %q needs 1 to %d checks", ErrInvalid, d.Key, maxChecks)
+		}
+		for _, c := range d.Checks {
+			if c.Name == "" || strings.TrimSpace(c.Run) == "" {
+				return fmt.Errorf("%w: every check of %q needs a name and a command", ErrInvalid, d.Key)
+			}
+		}
 		after := []int64{}
 		for _, key := range d.After {
 			if ids[key] == 0 { // only earlier tasks, so there can be no loops
@@ -494,21 +551,25 @@ func (t *tx) plan(e Event, h holding, r Report) error {
 			}
 			after = append(after, ids[key])
 		}
-		ids[d.Key] = t.addTask(h.goal, "work", d.Title, d.Proof, event, after)
+		ids[d.Key] = t.addTask(h.goal, "work", d, event, after)
 	}
 	t.settle(h.task, "verified", event)
 	t.endRun(e.Run, "succeeded", "", event)
 	return t.err
 }
 
-func (t *tx) addTask(goal int64, kind, title, proof, cause string, after []int64) (id int64) {
-	t.get(`INSERT INTO task (goal, kind, title, proof, cause) VALUES (?, ?, ?, ?, ?) RETURNING id`,
-		[]any{goal, kind, title, proof, cause}, &id)
+func (t *tx) addTask(goal int64, kind string, d Draft, cause string, after []int64) (id int64) {
+	if d.Checks == nil {
+		d.Checks = []Command{}
+	}
+	checks, _ := json.Marshal(d.Checks)
+	t.get(`INSERT INTO task (goal, kind, title, proof, cause, checks) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
+		[]any{goal, kind, d.Title, d.Proof, cause, string(checks)}, &id)
 	for _, a := range after {
 		t.do(`INSERT OR IGNORE INTO task_after VALUES (?, ?)`, id, a)
 	}
 	t.emit(Event{Type: "task.added", Actor: "controller", Recipient: "human", Goal: goal, Task: id, Cause: cause},
-		body{"kind": kind, "title": title, "proof": proof, "after": after})
+		body{"kind": kind, "title": d.Title, "proof": d.Proof, "checks": d.Checks, "after": after})
 	return id
 }
 
@@ -526,15 +587,29 @@ func (t *tx) verdict(e Event, h holding, r Report) error {
 	if pass != r.Pass {
 		return fmt.Errorf("%w: the verdict does not match its checks", ErrInvalid)
 	}
-	event := t.emit(e, body{"text": r.Text, "pass": pass, "checks": r.Checks})
+	if pass && r.Work == "" {
+		return fmt.Errorf("%w: it is not clear what was checked", ErrInvalid)
+	}
+	event := t.emit(e, body{"text": r.Text, "pass": pass, "checks": r.Checks, "work": r.Work})
 	t.endRun(e.Run, "succeeded", "", event)
 	if !pass {
 		t.do(`UPDATE task SET finding = ? WHERE id = ?`, finding, h.task)
 		t.strike(h.goal, h.task, "ready", event, finding)
 		return nil
 	}
+	// What was checked is the work on top of the head of that time. If the head has moved, nobody
+	// has checked the two together.
+	var moved bool
+	t.get(`SELECT g.head <> r.base FROM run r JOIN goal g ON g.id = ? WHERE r.id = ?`, []any{h.goal, e.Run}, &moved)
+	if moved {
+		back := t.emit(Event{Type: "task.returned", Actor: "controller", Recipient: "controller", Goal: h.goal, Task: h.task, Cause: event},
+			body{"why": "other work was finished meanwhile, so check them together", "state": "submitted"})
+		t.settle(h.task, "submitted", back)
+		return nil
+	}
+	t.do(`UPDATE goal SET head = ? WHERE id = ?`, r.Work, h.goal)
 	t.settle(h.task, "verified", event)
-	t.emit(Event{Type: "task.verified", Actor: "controller", Recipient: "human", Goal: h.goal, Task: h.task, Cause: event}, body{})
+	t.emit(Event{Type: "task.verified", Actor: "controller", Recipient: "human", Goal: h.goal, Task: h.task, Cause: event}, body{"head": r.Work})
 	var left int64
 	t.get(`SELECT count(*) FROM task WHERE goal = ? AND state <> 'verified'`, []any{h.goal}, &left)
 	if left == 0 && t.err == nil {
@@ -557,6 +632,44 @@ func (t *tx) endRun(run int64, state, why, cause string) {
 	t.get(`SELECT r.agent, t.goal, t.id FROM run r JOIN task t ON t.id = r.task WHERE r.id = ?`, []any{run}, &agent, &goal, &task)
 	t.emit(Event{Type: "run.ended", Actor: "controller", Recipient: agent, Goal: goal, Task: task, Run: run, Cause: cause},
 		body{"state": state, "why": why})
+}
+
+// Clashed ends a verifier's run whose work changes the same lines as other work that was finished
+// first. That is nobody's failure: the worker does it again on the current files.
+func (s *Store) Clashed(g *Grant, files []string) error {
+	return s.write(func(t *tx) error {
+		h, err := t.held(g.Run, g.Fence)
+		if err != nil {
+			return err
+		}
+		why := "Other work that was finished first changed the same lines, in " + strings.Join(files, ", ") +
+			". Your copy has that work but not yours. Do the task again on top of it."
+		t.endRun(g.Run, "lost", why, h.started)
+		event := t.emit(Event{Type: "task.returned", Actor: "controller", Recipient: "controller", Goal: h.goal, Task: h.task, Cause: h.started},
+			body{"why": why, "state": "ready"})
+		t.do(`UPDATE task SET finding = ?, work = '' WHERE id = ?`, why, h.task)
+		t.settle(h.task, "ready", event)
+		return nil
+	})
+}
+
+// Heads lists the commit that holds the verified work of each goal that has any.
+func (s *Store) Heads() (map[int64]string, error) {
+	rows, err := s.db.Query(`SELECT id, head FROM goal WHERE head <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var head string
+		if err := rows.Scan(&id, &head); err != nil {
+			return nil, err
+		}
+		out[id] = head
+	}
+	return out, rows.Err()
 }
 
 // strike sends a task back after a failure, or to a person after too many.
