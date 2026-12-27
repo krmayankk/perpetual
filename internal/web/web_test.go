@@ -15,6 +15,7 @@ import (
 
 	"github.com/krmayankk/perpetual/docs/architecture"
 	"github.com/krmayankk/perpetual/internal/controller"
+	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/store"
 )
 
@@ -48,23 +49,27 @@ func history(t *testing.T) *store.Store {
 		_, err := s.Accept(g.Run, g.Fence, r)
 		do(err)
 	}
-	pass := store.Report{Type: "verdict", Pass: true, Checks: []store.Check{{Name: "c", OK: true}}}
 	do(s.Kill(req(), 0))
 	do(s.Release(req()))
 	do(s.AddGoal(req(), hostile))
 	do(s.AddNote(req(), 1, "a note"))
+	p := project.Open(s.Home)
+	head, err := p.Start(1)
+	do(err)
+	commit, err := p.Apply(1, head, []byte("diff --git a/<b>x b/<b>x\nnew file mode 100644\n--- /dev/null\n+++ b/<b>x\n@@ -0,0 +1 @@\n+"+hostile+"\n"), "x")
+	do(err)
 	g := next("planner")
 	report(g, store.Report{Type: "progress", Text: hostile})
-	report(g, store.Report{Type: "plan", Tasks: []store.Draft{{Key: "a", Title: "A", Proof: "p"}, {Key: "b", Title: hostile, Proof: "p", After: []string{"a"}}}})
+	report(g, store.Report{Type: "plan", Tasks: []store.Draft{{Key: "a", Title: "A", Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}}, {Key: "b", Title: hostile, Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}, After: []string{"a"}}}})
 	g = next("worker")
 	do(s.Fail(g.Run, "lost", "quiet"))
 	do(s.Refused(g.Run, store.Report{Type: "handoff"}))
 	report(next("worker"), store.Report{Type: "stuck", Text: hostile, Need: "n"})
 	do(s.Answer(req(), 2, hostile))
-	report(next("worker"), store.Report{Type: "handoff", Changed: "x", Risk: "y"})
+	report(next("worker"), store.Report{Type: "handoff", Work: commit, Changed: "x", Risk: "y"})
 	report(next("verifier"), store.Report{Type: "verdict", Checks: []store.Check{{Name: "c", Output: hostile}}})
-	report(next("worker"), store.Report{Type: "handoff"})
-	report(next("verifier"), pass)
+	report(next("worker"), store.Report{Type: "handoff", Work: commit})
+	report(next("verifier"), store.Report{Type: "verdict", Pass: true, Work: commit, Checks: []store.Check{{Name: "c", OK: true}}})
 	for range 3 {
 		do(s.Fail(next("worker").Run, "failed", "crashed"))
 	}
@@ -118,7 +123,7 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 	})
 	server.Start()
 	t.Cleanup(server.Close) // after the parallel subtests, unlike defer
-	for _, tab := range []string{"record", "conversation", "team", "state", "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier"} {
+	for _, tab := range []string{"record", "conversation", "team", "state", "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier", "files"} {
 		t.Run(tab, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -153,6 +158,10 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 					"team/agent/verifier": "Other runs"}[tab]
 				if !strings.Contains(drawer, "<h2 class=\"\">"+want+"</h2>") || strings.Contains(drawer, "undefined") {
 					t.Error("the details are missing or incomplete")
+				}
+			case "files":
+				if !strings.Contains(dom, "&lt;img src=x onerror=alert(1)&gt;") || !strings.Contains(dom, "&lt;b&gt;x") {
+					t.Error("the file is missing")
 				}
 			case "state":
 				if !strings.Contains(dom, "Tasks and leases") {

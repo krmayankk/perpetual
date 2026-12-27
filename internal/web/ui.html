@@ -39,6 +39,8 @@
   .row { display: flex; gap: 8px; } .row > * { flex: 1; }
 
   main { display: grid; grid-template: auto auto 1fr / 1fr; min-width: 0; min-height: 0; }
+  #demo { margin: 0; padding: 8px 20px; border-bottom: 1px solid var(--line); } #demo[hidden] { display: none; }
+  .link[aria-current] { font-weight: 700; text-decoration: underline; } .filters .link { display: inline-block; }
   #banner { padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--raise); } #banner:empty { display: none; }
   .ask { padding: 12px 20px; border-bottom: 1px solid var(--line); border-left: 4px solid var(--bad); background: var(--panel); }
   .ask form { display: flex; gap: 8px; padding: 8px 0 0; border: 0; } .ask input { flex: 1; min-width: 0; font: inherit; color: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
@@ -102,7 +104,7 @@
   </form>
 </aside>
 <main>
-  <div><div id="banner" role="status"></div><section id="needs" aria-label="Needs you"></section></div>
+  <div><div id="banner" role="status"></div><p id="demo" hidden><b>Demo team.</b> It follows a script and builds the same small calculator whatever you ask for. The files, checks and handovers are real.</p><section id="needs" aria-label="Needs you"></section></div>
   <nav role="tablist"></nav>
   <div id="view"></div>
 </main>
@@ -150,8 +152,9 @@ function apply(e) {
 }
 const waitingFor = t => (t.after || []).filter(id => tasks.get(id)?.state !== "verified").map(id => tasks.get(id).title);
 
+const lastLine = s => s.trim().split("\n").at(-1).slice(0, 160);
 const money = micros => "$" + (micros / 1e6).toFixed(micros && micros < 1e4 ? 4 : 2);
-const reach = a => !a?.sandbox ? "An ordinary process, with no sandbox" : "Its own container: none of your files or keys, no extra rights, " + (a.door ? `and one way out, to ${a.door.free ? "a made-up model" : a.door.model}` : "no network");
+const reach = a => a?.checks ? "Each check gets a new container: no network, none of your files or keys, no extra rights" : !a?.sandbox ? "An ordinary process, with no sandbox" : "Its own container: none of your files or keys, no extra rights, " + (a.door ? `and one way out, to ${a.door.free ? "a made-up model" : a.door.model}` : "no network");
 
 // --- The same events in plain words. ---
 function words(e) {
@@ -163,12 +166,12 @@ function words(e) {
     case "answer": return "Answer: " + b.text;
     case "stuck": return `I'm stuck. ${b.text} ${b.need}`;
     case "task.added": return b.kind === "plan" ? "First job: plan the work" : `New task: ${b.title}`;
-    case "run.started": return b.brief.finding ? `Try again: ${b.brief.task}. Last time: ${b.brief.finding.trim()}` : `Your job: ${b.brief.task}. Prove that ${b.brief.proof}`;
+    case "run.started": return b.brief.finding ? `Try again: ${b.brief.task}. Last time: ${lastLine(b.brief.finding)}` : `Your job: ${b.brief.task}. Prove that ${b.brief.proof}`;
     case "plan": return `Here is the plan: ${b.tasks.length} tasks. ${b.text}`;
     case "handoff": return `Done: ${b.changed}. Still risky: ${b.risk}`;
-    case "verdict": return (b.pass ? "✓ It works. " : "✗ Rejected. ") + b.checks.map(c => `${c.ok ? "✓" : "✗"} ${c.name}${c.ok ? "" : " → " + c.output}`).join("; ");
+    case "verdict": return (b.pass ? "✓ It works. " : "✗ Rejected. ") + b.checks.map(c => `${c.ok ? "✓" : "✗"} ${c.name}${c.ok ? "" : " → " + lastLine(c.output)}`).join("; ");
     case "task.verified": return `Verified: ${title}`;
-    case "task.returned": return `Back in the queue: ${title}. ${b.why.trim()}`;
+    case "task.returned": return `Back in the queue: ${title}. ${lastLine(b.why)}`;
     case "task.blocked": return `Needs you: ${title}. ${b.why.trim()} ${b.need}`;
     case "run.ended": return b.state === "succeeded" ? "Thanks, that's recorded" : b.state === "stuck" ? "Thanks for stopping. I'll ask." : `Your run is over (${b.state}). ${b.why}`;
     case "goal.achieved": return "Goal achieved. Every task is verified.";
@@ -183,7 +186,7 @@ const tone = e => e.type === "verdict" ? (e.body.pass ? "good" : "bad") : /block
 
 // --- Views ---
 const TABS = {
-  team: ["Team", drawTeam], conversation: ["Conversation", drawConversation], record: ["Record", drawRecord], state: ["State", drawState],
+  team: ["Team", drawTeam], conversation: ["Conversation", drawConversation], files: ["Files", drawFiles], record: ["Record", drawRecord], state: ["State", drawState],
 };
 for (const [key, [label]] of Object.entries(TABS)) {
   const b = btn("", label, () => { tab = key; remember(); draw(); }); b.role = "tab"; b.dataset.tab = key; document.querySelector("nav").append(b);
@@ -331,6 +334,29 @@ function drawRecord(view) {
   })));
 }
 
+// --- Files: what the agents built. Contents never change for a commit, so each is fetched once. ---
+const fetched = new Map; let shown = null;
+function get(url, how) {
+  if (!fetched.has(url)) { fetched.set(url, null); fetch(url).then(async r => r.ok ? r[how]() : Promise.reject((await r.json()).error)).then(v => fetched.set(url, {v}), e => fetched.set(url, {e: String(e)})).then(redraw); }
+  return fetched.get(url);
+}
+const code = (url, tint) => {
+  const got = get(url, "text"), pre = el("pre", "", got ? got.e ?? "" : "Loading");
+  if (got?.v !== undefined) for (const l of got.v.split("\n")) pre.append(el("span", tint ? /^\+(?!\+\+)/.test(l) ? "good" : /^-(?!--)/.test(l) ? "bad" : "" : "", l + "\n"));
+  return pre;
+};
+function drawFiles(view) {
+  if (!chosen) return view.append(el("p", "dim", "Start a goal to see what gets built."));
+  const last = events.findLast(e => e.type === "task.verified" && e.goal === chosen), got = last && get(`/files?goal=${chosen}&at=${last.seq}`, "json");
+  view.append(el("p", "dim small", "Work that passed its checks. Whatever is still being built or checked is not here yet."));
+  if (!last || got?.v && !got.v.files.length) return view.append(el("p", "dim", "Nothing has passed its checks yet."));
+  if (!got?.v) return view.append(el("p", "dim", got?.e ?? "Loading"));
+  const {files, commit, path} = got.v; if (!files.includes(shown)) shown = files[0];
+  const pick = el("div", "filters"); for (const f of files) { const b = btn("link", f, () => { shown = f; draw(); }); if (f === shown) b.setAttribute("aria-current", "true"); pick.append(b); }
+  view.append(pick, code(`/file?goal=${chosen}&commit=${commit}&path=${encodeURIComponent(shown)}`),
+    el("p", "dim small", "To take a copy: ", el("code", "", `git clone ${path}`), ". It was written by agents, so read it before you run it."));
+}
+
 let tables = null, loading = false;
 function drawState(view) {
   view.append(el("p", "dim small", "The harness's own tables, read from its database now."));
@@ -344,6 +370,8 @@ function drawState(view) {
     view.append(rows(cols.map(c => c.replace("_", " ")), list.map(r => el("tr", "", "", ...cols.map(c => el("td", "", r[c] ?? ""))))));
   }
 }
+
+const results = e => e.body.checks.flatMap(c => [el("h2", c.ok ? "good" : "bad", `${c.ok ? "✓" : "✗"} ${c.name}`), el("pre", "", c.output || "(it printed nothing)")]);
 
 // --- Details: any event, agent or task ---
 function open(what) { drawer = what; remember(); drawDrawer(); if (what) $("drawer").querySelector("button").focus(); }
@@ -362,17 +390,19 @@ function drawDrawer() {
     if (e.run) out.push(btn("link", `Everything in run ${e.run}`, () => open({run: e.run})));
     if (chain.length) out.push(el("h2", "", "Because of"), ...messages(chain));
     const led = events.filter(x => x.cause === e.id); if (led.length) out.push(el("h2", "", "Which led to"), ...messages(led));
+    if (e.type === "handoff") out.push(el("h2", "", "What changed"), code(`/diff?goal=${e.goal}&commit=${e.body.work}`, true));
+    if (e.type === "verdict") out.push(...results(e));
     out.push(el("h2", "", "As stored"), el("pre", "", JSON.stringify(e, null, 2)));
   } else if (drawer.task) {
     const t = tasks.get(drawer.task);
-    out.push(el("h2", "", t.title), facts([["Done when", t.proof], ["State", t.state], ["Waiting for", waitingFor(t).join(", ")], ["Rejected", t.strikes]]), el("h2", "", "What happened"), ...messages(events.filter(e => e.task === t.id)));
+    out.push(el("h2", "", t.title), facts([["Done when", t.proof], ["State", t.state], ["Waiting for", waitingFor(t).join(", ")], ["Rejected", t.strikes]]), ...(t.checks?.length ? [el("h2", "", "Checked with"), ...t.checks.map(c => el("pre", "", `# ${c.name}\n${c.run}`))] : []), el("h2", "", "What happened"), ...messages(events.filter(e => e.task === t.id)));
   } else {
     const all = [...runs.values()].filter(r => r.agent === drawer.agent), r = drawer.run ? runs.get(drawer.run) : all.at(-1), a = r?.agent || drawer.agent;
     out.push(el("h2", "", "", whoSpan(a)));
     if (!r) out.push(el("p", "dim", "It hasn't been given anything yet."));
     else {
       out.push(facts([["Run", r.id], ["Status", r.state === "running" ? "Working" : r.state], ["Why it ended", r.why], ["Runs in", reach(team.find(x => x.name === a))], ["Cost", r.cost && money(r.cost)], ["Doing now", r.state === "running" && r.says]]),
-        el("h2", "", "What it was told"), facts([["Goal", r.brief.goal], ["Task", r.brief.task], ["Prove that", r.brief.proof], ["Attempt", r.brief.attempt], ["Last time", r.brief.finding], ["Your notes", r.brief.notes?.join("\n")], ["Rules", r.brief.rules]]),
+        el("h2", "", "What it was told"), facts([["Goal", r.brief.goal], ["Task", r.brief.task], ["Prove that", r.brief.proof], ["Must still pass", r.brief.keep?.map(c => c.name).join("; ")], ["Attempt", r.brief.attempt], ["Last time", r.brief.finding], ["Your notes", r.brief.notes?.join("\n")], ["Rules", r.brief.rules]]),
         el("h2", "", "What was said"), ...messages(events.filter(e => e.run === r.id)));
       const past = [...runs.values()].filter(x => x.agent === a && x.id !== r.id).reverse();
       if (past.length) out.push(el("h2", "", "Other runs"), ...past.map(x => btn("link", `Run ${x.id}: ${x.brief.task} (${x.state})`, () => open({run: x.id}))));
@@ -407,7 +437,8 @@ function draw() {
   $("kill").textContent = halted ? "Let work in again" : "Stop everything"; $("kill").className = halted ? "primary" : "stop";
   $("banner").textContent = halted ? "Everything is stopped. New goals are refused until you let work in again." : "";
   const active = goals.get(chosen)?.state === "active"; $("note").disabled = $("stopgoal").disabled = !active;
-  $("form").querySelector(".primary").disabled = halted;
+  $("form").querySelector(".primary").disabled = halted; $("form").querySelector(".primary").textContent = halted ? "Stopped: let work in first" : "Start a goal";
+  $("demo").hidden = !team.length || team.some(a => a.door && !a.door.free);
   $("goals").replaceChildren(...[...goals.values()].reverse().map(g => {
     const w = [...tasks.values()].filter(t => t.goal === g.id && t.kind === "work"), done = w.filter(t => t.state === "verified").length;
     const bar = el("div", "bar", "", el("i")); bar.firstChild.style.width = (w.length ? 100 * done / w.length : 0) + "%";
