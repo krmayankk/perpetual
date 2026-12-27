@@ -113,7 +113,7 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 					}
 				}
 			case "team":
-				if !strings.Contains(dom, `class="card"`) || !strings.Contains(dom, "Stopped") {
+				if !strings.Contains(dom, `class="job bad"`) || !strings.Contains(dom, "Stopped") {
 					t.Error("the team or its tasks are missing")
 				}
 			case "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier":
