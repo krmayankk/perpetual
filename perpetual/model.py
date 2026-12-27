@@ -4,6 +4,7 @@ Both take the conversation so far and return a `Reply`.
 """
 from __future__ import annotations
 
+import socket
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -61,6 +62,8 @@ class Claude:
                     if event.type == "text":
                         on_text(event.text)
                 message = stream.get_final_message()
+                if message.stop_reason is None:    # the connection ended early; this is not a reply
+                    raise ConnectionError("the reply was cut off")
         except sdk.APIStatusError as e:
             if opened:    # it began answering, so it may be billed
                 raise ConnectionError(e.message) from e
@@ -75,7 +78,12 @@ class Claude:
 
     def cancel(self) -> None:
         if stream := self._stream:
-            stream.close()
+            # Closing does not wake a thread already waiting for data. Shutting the socket down does.
+            sock = stream.response.extensions["network_stream"].get_extra_info("socket")
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass    # already closed
 
 
 class Scripted:
