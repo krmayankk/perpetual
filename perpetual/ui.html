@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>perpetual</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f4f6f5, #101615); --panel: light-dark(#fff, #182120);
+    --line: light-dark(#d5dcda, #2c3937); --text: light-dark(#16211f, #e3ebe9);
+    --dim: light-dark(#566562, #93a5a1); --accent: light-dark(#0b6b5d, #4fc3ae);
+    --good: light-dark(#1d7a3a, #62c984); --bad: light-dark(#b3261e, #ff8a80);
+    --stop: light-dark(#b3261e, #c93a31);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template: auto 1fr / minmax(300px, 400px) 1fr;
+         background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+  header { grid-column: 1 / -1; display: flex; gap: 20px; align-items: center; padding: 10px 18px;
+           border-bottom: 1px solid var(--line); background: var(--panel); }
+  h1 { font-size: 17px; margin: 0; }
+  #spend { display: flex; gap: 8px; align-items: center; color: var(--dim); font-size: 13px; margin-left: auto; }
+  meter { width: 110px; }
+  button { font: inherit; border-radius: 7px; border: 1px solid var(--line); background: var(--panel);
+           color: var(--text); padding: 6px 14px; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
+  button.stop { background: var(--stop); border-color: var(--stop); color: #fff; font-weight: 600; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  #chat { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+  #talk { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .bubble { padding: 9px 13px; border-radius: 12px; max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .you { align-self: flex-end; background: var(--accent); color: var(--panel); }
+  .them { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
+  .goal { cursor: pointer; text-align: left; font: inherit; border: 0; }
+  .goal small, .them small { display: block; opacity: .8; }
+  .goal.chosen { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+  form { border-top: 1px solid var(--line); padding: 12px 16px; display: grid; gap: 8px; background: var(--panel); }
+  textarea, input { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line);
+                    border-radius: 7px; background: var(--bg); color: var(--text); }
+  textarea { resize: vertical; min-height: 64px; }
+  input { font-size: 13px; }
+  .row { display: flex; gap: 8px; } .row button { flex: 1; padding-inline: 8px; white-space: nowrap; }
+  #error { color: var(--bad); font-size: 13px; }
+
+  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  #flow { display: flex; align-items: center; padding: 18px 24px; border-bottom: 1px solid var(--line); }
+  .node { min-width: 92px; text-align: center; padding: 8px 12px; border-radius: 10px;
+          border: 1.5px solid var(--line); background: var(--panel); transition: border-color .3s; }
+  .node b { display: block; font-size: 14px; } .node span { font-size: 12px; color: var(--dim); }
+  .node.busy { border-color: var(--accent); } .node.busy span { color: var(--accent); }
+  .edge { flex: 1; height: 1.5px; background: var(--line); position: relative; min-width: 16px; }
+  .edge i { position: absolute; top: -4px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+  #log { flex: 1; overflow-y: auto; padding: 18px 24px 40px; }
+  #log > * { max-width: 860px; margin: 0 0 12px; }
+  .step { border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+  .step summary { padding: 8px 12px; cursor: pointer; display: flex; gap: 10px; align-items: baseline; }
+  .step code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .step pre { margin: 0; padding: 10px 12px; border-top: 1px solid var(--line); max-height: 340px; overflow: auto; }
+  code, pre { font: 13px/1.5 ui-monospace, monospace; }
+  .ok { color: var(--good); } .no { color: var(--bad); } .dim { color: var(--dim); font-size: 13px; }
+  .says { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .end { padding: 12px 14px; border-radius: 9px; border: 1.5px solid currentColor; }
+  .end p { margin: 4px 0 0; color: var(--text); }
+  #banner { padding: 7px 24px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  #banner:empty { display: none; }
+  @media (max-width: 800px) {
+    body { height: auto; grid-template: auto auto auto / 1fr; } #talk { max-height: 40vh; }
+    #chat { border-right: 0; } #flow { padding: 14px; overflow-x: auto; } header { flex-wrap: wrap; }
+  }
+</style>
+
+<header>
+  <h1>perpetual</h1><span class="dim" id="model"></span>
+  <div id="spend"><span id="money"></span><meter id="meter" min="0"></meter></div>
+  <button class="stop" id="kill">Stop everything</button>
+</header>
+
+<section id="chat" aria-label="Chat">
+  <div id="talk" role="log"></div>
+  <form id="form">
+    <div id="error" role="alert"></div>
+    <textarea id="text" aria-label="Goal or message" placeholder="What should it build?"></textarea>
+    <input id="check" aria-label="Success check" placeholder="Command that proves it's done (optional)">
+    <div class="row">
+      <button class="primary" id="start">Start a goal</button>
+      <button type="button" id="send" disabled>Message</button>
+      <button type="button" id="killrun" disabled>Stop this run</button>
+    </div>
+  </form>
+</section>
+
+<main>
+  <div id="banner" role="status"></div>
+  <div id="flow"></div>
+  <div id="log" aria-label="Activity"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+// Agent output is never treated as HTML: everything goes through textContent.
+const el = (tag, cls = "", text = "", ...kids) => {
+  const e = document.createElement(tag); e.className = cls; e.textContent = text; e.append(...kids); return e;
+};
+const post = async (path, body = {}) => {
+  const r = await fetch(path, {method: "POST", headers: {"X-Perpetual": "1"}, body: JSON.stringify(body)});
+  const answer = await r.json(); $("error").textContent = r.ok ? "" : answer.error;
+  return r.ok && answer;
+};
+
+let events = [], state = {}, chosen = null, live = null;
+const ENDS = {"run.done": "Goal met", "run.failed": "Failed", "run.interrupted": "Interrupted by a restart", kill: "Stopped by you"};
+const ending = run => events.find(e => e.id > run && ENDS[e.type] && (e.run === run || (e.type === "kill" && e.run === null)));
+const ofRun = run => events.filter(e => e.id === run || e.run === run);
+
+// --- who is talking to whom ---
+const NODES = ["you", "engine", "builder", "sandbox"], nodes = {}, edges = [];
+NODES.forEach((name, i) => {
+  if (i) { edges.push(el("div", "edge")); $("flow").append(edges.at(-1)); }
+  nodes[name] = el("div", "node", "", el("b", "", name[0].toUpperCase() + name.slice(1)), el("span", "", "idle"));
+  $("flow").append(nodes[name]);
+});
+function pulse(from, to) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  let a = NODES.indexOf(from), b = NODES.indexOf(to), n = 0;
+  const step = Math.sign(b - a);
+  for (let i = a; i !== b; i += step) {
+    const dot = el("i"), edge = edges[Math.min(i, i + step)];
+    const [x, y] = step > 0 ? ["0%", "100%"] : ["100%", "0%"];
+    dot.style.opacity = 0; edge.append(dot);
+    dot.animate([{left: x, opacity: 1}, {left: y, opacity: 1}], {duration: 420, delay: 420 * n++}).onfinish = () => dot.remove();
+  }
+}
+function drawFlow() {
+  const mine = chosen ? ofRun(chosen) : [], last = mine.at(-1), over = chosen && ending(chosen);
+  const now = {you: "watching", engine: "idle", builder: "idle", sandbox: "idle"}, busy = {};
+  if (over) now.engine = ENDS[over.type].toLowerCase();
+  else if (last) {
+    const t = last.type;
+    if (t === "goal") now.engine = "queued";
+    else if (t === "tool.start") { now.builder = "waiting"; now.sandbox = last.body.tool.replace("_", " "); busy.sandbox = 1; }
+    else if (t === "budget.wait") now.engine = "waiting for budget";
+    else { now.builder = "thinking"; busy.builder = 1; }
+  }
+  for (const n of NODES) { nodes[n].classList.toggle("busy", !!busy[n]); nodes[n].lastChild.textContent = now[n]; }
+}
+
+// --- activity ---
+function drawLog() {
+  const log = $("log"), stick = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const open = new Set([...log.querySelectorAll("details[open]")].map(d => d.dataset.id)), out = [];
+  const mine = chosen ? ofRun(chosen) : [];
+  const results = new Map(mine.filter(e => e.type === "tool.result").map(e => [e.body.call, e.body]));
+  const over = chosen && ending(chosen);
+  if (!chosen) out.push(el("p", "dim", "Give it a goal and you'll see every step here."));
+  for (const {id, type, body} of mine) {
+    if (type === "model.reply") {
+      for (const b of body.content) {
+        if (b.type === "thinking" && b.thinking) {
+          const d = el("details", "dim", "", el("summary", "", "Reasoning"), el("div", "says", b.thinking));
+          d.dataset.id = "t" + id; out.push(d);
+        } else if (b.type === "text") out.push(el("div", "says", b.text));
+      }
+    } else if (type === "tool.start") {
+      const a = body.input, r = results.get(body.call);
+      const mark = r ? el("span", r.ok ? "ok" : "no", r.ok ? "✓ worked" : "✗ failed") : el("span", "dim", over ? "cut off" : "running…");
+      const verb = {run: "Run", write_file: "Write", edit_file: "Edit", finish: "Final check"}[body.tool];
+      const d = el("details", "step", "", el("summary", "", "", el("b", "", verb), el("code", "", a.command ?? a.path ?? a.check), mark));
+      if (a.content) d.append(el("pre", "", a.content));
+      if (a.old) d.append(el("pre", "no", "- " + a.old), el("pre", "ok", "+ " + a.new));
+      if (a.command) d.append(el("pre", "", "$ " + a.command));
+      if (r?.output) d.append(el("pre", "", r.output));
+      d.dataset.id = "s" + id; if (r && !r.ok) d.dataset.failed = 1;
+      out.push(d);
+    } else if (type === "message") out.push(el("p", "dim", "You: " + body.text));
+    else if (type === "model.error") out.push(el("p", "no", "Model call failed: " + body.reason));
+    else if (type === "budget.wait") out.push(el("p", "no", `Paused: today's $${body.cap.toFixed(2)} cap is reached. It continues tomorrow.`));
+  }
+  if (over) {
+    const b = over.body, box = el("div", "end " + (over.type === "run.done" ? "ok" : "no"), "", el("b", "", ENDS[over.type]));
+    if (b.summary) box.append(el("p", "", b.summary), el("p", "dim", `Proved by: ${b.check} (check chosen by the ${b.checked_by === "you" ? "owner" : "builder"})`));
+    if (b.reason) box.append(el("p", "", b.reason));
+    out.push(box);
+  }
+  live = el("div", "says"); out.push(live); drawTyping();
+  log.replaceChildren(...out);
+  for (const d of log.querySelectorAll("details")) d.open = open.has(d.dataset.id);
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+function drawTyping() {
+  if (!live) return;
+  const last = chosen && ofRun(chosen).at(-1);
+  live.textContent = last?.type === "model.request" && !ending(chosen) ? state.typing || "" : "";
+}
+
+// --- chat ---
+function drawChat() {
+  const talk = $("talk"), out = [];
+  for (const e of events) {
+    if (e.type === "goal") {
+      const over = ending(e.id), b = el("button", "bubble you goal" + (e.id === chosen ? " chosen" : ""), e.body.text);
+      b.append(el("small", "", over ? ENDS[over.type] : ofRun(e.id).length > 1 ? "Working…" : "Queued"));
+      b.onclick = () => { chosen = e.id; draw(); }; out.push(b);
+    } else if (e.type === "message") out.push(el("div", "bubble you", e.body.text));
+    else if (e.type === "run.done") out.push(el("div", "bubble them", "Done. " + e.body.summary));
+    else if (e.type === "run.failed") out.push(el("div", "bubble them", "I couldn't finish: " + e.body.reason));
+    else if (e.type === "run.interrupted") out.push(el("div", "bubble them", "I was restarted, so that run ended. Resuming comes in step 2."));
+    else if (e.type === "budget.wait") out.push(el("div", "bubble them", "Today's budget is used up, so I'm waiting for tomorrow."));
+    else if (e.type === "kill") out.push(el("div", "bubble them", e.run === null ? "Everything is stopped." : "Stopped that run."));
+    else if (e.type === "release") out.push(el("div", "bubble them", "Ready for new goals."));
+  }
+  if (!out.length) out.push(el("div", "bubble them", "Tell me what to build. I'll choose how, build it, and prove it works."));
+  talk.replaceChildren(...out); talk.scrollTop = talk.scrollHeight;
+  const working = chosen && !ending(chosen);
+  $("send").disabled = $("killrun").disabled = !working;
+}
+
+function drawState() {
+  $("model").textContent = state.model || "";
+  $("money").textContent = `$${(state.spent || 0).toFixed(2)} of $${(state.cap || 0).toFixed(2)} today`;
+  $("meter").max = state.cap || 1; $("meter").value = state.spent || 0;
+  $("kill").textContent = state.engaged ? "Allow work again" : "Stop everything";
+  $("kill").classList.toggle("stop", !state.engaged);
+  $("start").disabled = !!state.engaged;
+  $("banner").textContent = state.engaged ? "The kill switch is on. Nothing can start." : state.note || "";
+  drawTyping();
+}
+function draw() { drawFlow(); drawLog(); drawChat(); }
+
+$("kill").onclick = () => post(state.engaged ? "/release" : "/kill");
+$("killrun").onclick = () => post("/kill", {run: chosen});
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const text = $("text").value.trim(); if (!text) return $("text").focus();
+  const r = await post("/goal", {text, check: $("check").value});
+  if (r) { chosen = r.run; $("text").value = $("check").value = ""; draw(); }
+};
+$("send").onclick = async () => {
+  const text = $("text").value.trim(); if (!text) return $("text").focus();
+  if (await post("/message", {run: chosen, text})) $("text").value = "";
+};
+
+let due = 0;
+const source = new EventSource("/stream");
+source.onmessage = m => {
+  const e = JSON.parse(m.data);
+  if (events.length && e.id <= events.at(-1).id) return;    // already seen, after a reconnect
+  events.push(e);
+  if (e.type === "goal") chosen = e.id;
+  if (Date.now() / 1000 - e.time < 3) pulse(e.sender, e.recipient);
+  due ||= requestAnimationFrame(() => { due = 0; draw(); });
+};
+source.addEventListener("state", m => { state = JSON.parse(m.data); drawState(); });
+source.onerror = () => $("banner").textContent = "Lost contact with the engine. Trying again…";
+draw();
+</script>
