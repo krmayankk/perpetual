@@ -121,6 +121,16 @@ func (p *Projects) Merge(goal int64, head, work, message string) (commit string,
 	return commit, nil, err
 }
 
+// Holds says whether any file of a commit contains the text, which it gives to git on no command line.
+func (p *Projects) Holds(goal int64, commit, text string) (bool, error) {
+	_, err := p.git(goal, []byte(text+"\n"), nil, "grep", "-a", "-q", "-F", "-f", "-", commit)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Pack writes a copy of the project at commit, for an agent to unpack.
 func (p *Projects) Pack(goal int64, commit, file string) error {
 	ref := "refs/packs/" + filepath.Base(file)
