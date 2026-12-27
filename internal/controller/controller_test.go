@@ -131,6 +131,22 @@ func TestAStuckAgentWaitsForTheOwnerWhileOthersCarryOn(t *testing.T) {
 	eventually(t, "both goals achieved", func() bool { return count(t, s, "goal.achieved") == 2 })
 }
 
+// A check can fail through no fault of the work. The next worker then finds nothing to change.
+func TestRightWorkThatWasRejectedIsCheckedAgain(t *testing.T) {
+	s := open(t, t.TempDir())
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "one"))
+	team := fakes()
+	once := filepath.Join(t.TempDir(), "once")
+	team[3].Command = []string{"/bin/bash", "-c", `read -r brief
+		if [ ! -e "$1" ]; then touch "$1"; echo '{"type":"verdict","pass":false,"checks":[{"name":"x","ok":false}]}'; exit; fi
+		"$0" check-agent <<<"$brief"`, binary, once}
+	start(t, s, team, nil)
+	eventually(t, "the goal is achieved", func() bool { return count(t, s, "goal.achieved") == 1 })
+	if n := count(t, s, "task.returned"); n != 2 { // the wrong rejection, and the scripted one
+		t.Errorf("%d rejections", n)
+	}
+}
+
 func shell(script string) []controller.Agent {
 	return []controller.Agent{{Name: "planner", Role: "planner", Command: []string{"/bin/sh", "-c", script}}}
 }
