@@ -40,6 +40,8 @@
 
   main { display: grid; grid-template: auto auto 1fr / 1fr; min-width: 0; min-height: 0; }
   #banner { padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--raise); } #banner:empty { display: none; }
+  .ask { padding: 12px 20px; border-bottom: 1px solid var(--line); border-left: 4px solid var(--bad); background: var(--panel); }
+  .ask form { display: flex; gap: 8px; padding: 8px 0 0; border: 0; } .ask input { flex: 1; min-width: 0; font: inherit; color: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
   nav { display: flex; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--line); }
   nav button { border: 0; background: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 10px 9px; color: var(--dim); }
   nav button[aria-selected=true] { color: var(--text); border-color: var(--accent); font-weight: 600; }
@@ -69,7 +71,7 @@
   #drawer { position: fixed; inset: 0 0 0 auto; width: min(500px, 100vw); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -8px 0 30px #0003; padding: 16px 20px 40px; overflow-y: auto; z-index: 5; }
   #drawer[hidden] { display: none; } #drawer h2 { margin-top: 20px; } #drawer h2:first-of-type { margin-top: 4px; }
   .link { border: 0; background: none; padding: 2px 0; color: var(--accent); text-align: left; display: block; } .link:hover { text-decoration: underline; background: none; }
-  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 8px 0; } dt { color: var(--dim); } dd { margin: 0; overflow-wrap: anywhere; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 8px 0; } dt { color: var(--dim); } dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   @media (max-width: 820px) {
     body { height: auto; grid-template: none / 1fr; } aside { border-right: 0; } #goals { max-height: 32vh; }
     header { flex-wrap: wrap; } .line { grid-template-columns: 60px 1fr; } .line .says { grid-column: 1 / -1; } .task { grid-template-columns: 1fr; }
@@ -87,7 +89,7 @@
   </form>
 </aside>
 <main>
-  <div id="banner" role="status"></div>
+  <div><div id="banner" role="status"></div><section id="needs" aria-label="Needs you"></section></div>
   <nav role="tablist"></nav>
   <div id="view"></div>
 </main>
@@ -126,7 +128,8 @@ function apply(e) {
     case "run.ended": run.state = b.state; run.why = b.why; break;
     case "plan": case "task.verified": task.state = "verified"; break;
     case "handoff": task.state = "submitted"; break;
-    case "task.returned": case "task.blocked": task.state = b.state; task.strikes = b.strikes ?? task.strikes; task.why = b.why; break;
+    case "answer": task.strikes = 0; task.state = b.state; break;
+    case "task.returned": case "task.blocked": task.need = b.need; task.state = b.state; task.strikes = b.strikes ?? task.strikes; task.why = b.why; break;
     case "kill": if (!e.goal) halted = true; break;
     case "release": halted = false; break;
   }
@@ -139,6 +142,8 @@ function words(e) {
   switch (e.type) {
     case "goal.added": case "progress": return b.text;
     case "note": return "Note: " + b.text;
+    case "answer": return "Answer: " + b.text;
+    case "stuck": return `I'm stuck. ${b.text} ${b.need}`;
     case "task.added": return b.kind === "plan" ? "First job: plan the work" : `New task: ${b.title}`;
     case "run.started": return b.brief.finding ? `Try again: ${b.brief.task}. Last time: ${b.brief.finding.trim()}` : `Your job: ${b.brief.task}. Prove that ${b.brief.proof}`;
     case "plan": return `Here is the plan: ${b.tasks.length} tasks. ${b.text}`;
@@ -146,8 +151,8 @@ function words(e) {
     case "verdict": return (b.pass ? "✓ It works. " : "✗ Rejected. ") + b.checks.map(c => `${c.ok ? "✓" : "✗"} ${c.name}${c.ok ? "" : " → " + c.output}`).join("; ");
     case "task.verified": return `Verified: ${title}`;
     case "task.returned": return `Back in the queue: ${title}. ${b.why.trim()}`;
-    case "task.blocked": return `Needs you: ${title} failed ${b.strikes} times. ${b.why.trim()}`;
-    case "run.ended": return b.state === "succeeded" ? "Thanks, that's recorded" : `Your run is over (${b.state}). ${b.why}`;
+    case "task.blocked": return `Needs you: ${title}. ${b.why.trim()} ${b.need}`;
+    case "run.ended": return b.state === "succeeded" ? "Thanks, that's recorded" : b.state === "stuck" ? "Thanks for stopping. I'll ask." : `Your run is over (${b.state}). ${b.why}`;
     case "goal.achieved": return "Goal achieved. Every task is verified.";
     case "goal.stopped": return "This goal is stopped.";
     case "kill": return e.goal ? "Stop this goal" : "Stop everything";
@@ -156,7 +161,7 @@ function words(e) {
   }
   return e.type;
 }
-const tone = e => e.type === "verdict" ? (e.body.pass ? "good" : "bad") : /blocked|refused|stopped|kill/.test(e.type) ? "bad" : /achieved|verified/.test(e.type) ? "good" : "";
+const tone = e => e.type === "verdict" ? (e.body.pass ? "good" : "bad") : /blocked|stuck|refused|stopped|kill/.test(e.type) ? "bad" : /achieved|verified/.test(e.type) ? "good" : "";
 
 // --- Views ---
 const TABS = {
@@ -273,7 +278,7 @@ function drawDrawer() {
     if (!r) out.push(el("p", "dim", "It hasn't been given anything yet."));
     else {
       out.push(facts([["Run", r.id], ["Status", r.state === "running" ? "Working" : r.state], ["Why it ended", r.why], ["Doing now", r.state === "running" && r.says]]),
-        el("h2", "", "What it was told"), facts([["Goal", r.brief.goal], ["Task", r.brief.task], ["Prove that", r.brief.proof], ["Attempt", r.brief.attempt], ["Last time", r.brief.finding], ["Your notes", r.brief.notes?.join("\n")]]),
+        el("h2", "", "What it was told"), facts([["Goal", r.brief.goal], ["Task", r.brief.task], ["Prove that", r.brief.proof], ["Attempt", r.brief.attempt], ["Last time", r.brief.finding], ["Your notes", r.brief.notes?.join("\n")], ["Rules", r.brief.rules]]),
         el("h2", "", "What was said"), ...messages(events.filter(e => e.run === r.id)));
       const past = [...runs.values()].filter(x => x.agent === a && x.id !== r.id).reverse();
       if (past.length) out.push(el("h2", "", "Other runs"), ...past.map(x => btn("link", `Run ${x.id}: ${x.brief.task} (${x.state})`, () => open({run: x.id}))));
@@ -283,10 +288,24 @@ function drawDrawer() {
 }
 addEventListener("keydown", e => { if (e.key === "Escape" && drawer) open(null); });
 
+// --- What needs the owner. Boxes stay put while they are open, so a redraw never eats what you are typing. ---
+const asks = new Map;
+function drawNeeds() {
+  for (const t of tasks.values()) {
+    if ((t.state === "blocked") === asks.has(t.id)) continue;
+    if (t.state !== "blocked") { asks.get(t.id).remove(); asks.delete(t.id); continue; }
+    const input = el("input"), form = el("form", "", "", input, el("button", "primary", "Answer and carry on"));
+    input.placeholder = "Your answer"; input.setAttribute("aria-label", `Answer for ${t.title}`);
+    form.onsubmit = e => { e.preventDefault(); input.value.trim() ? send({do: "answer", task: t.id, text: input.value.trim()}) : input.focus(); };
+    const box = el("div", "ask", "", el("b", "", `Needs you: ${t.title}`), el("div", "", t.why.trim()), el("div", "", t.need), el("div", "dim small", `Goal ${t.goal}. Other work carries on.`), form);
+    asks.set(t.id, box); $("needs").append(box);
+  }
+}
+
 // --- Frame ---
 function draw() {
   const busy = [...runs.values()].filter(r => r.state === "running").length, stuck = [...tasks.values()].filter(t => t.state === "blocked").length;
-  $("sum").textContent = `${busy} of ${team.length} agents working, scripted, $0.00` + (stuck ? `, ${stuck} need you` : "");
+  $("sum").textContent = `${busy} of ${team.length} agents working, scripted, $0.00` + (stuck ? `, ${stuck} waiting for you` : "");
   $("kill").textContent = halted ? "Let work in again" : "Stop everything"; $("kill").className = halted ? "primary" : "stop";
   $("banner").textContent = halted ? "Everything is stopped. New goals are refused until you let work in again." : "";
   const active = goals.get(chosen)?.state === "active"; $("note").disabled = $("stopgoal").disabled = !active;
@@ -305,7 +324,7 @@ function draw() {
   view.replaceChildren(); TABS[tab][1](view); $("team")?.append(...sparks);
   view.scrollTop = stick ? view.scrollHeight : top;
   if (focus >= 0 && focus !== null) view.querySelectorAll("button, input, select, tr")[focus]?.focus();
-  drawDrawer();
+  drawDrawer(); drawNeeds();
 }
 const fromHash = () => {
   const [view, kind, id] = location.hash.slice(1).split("/"); tab = Object.hasOwn(TABS, view) ? view : "team";

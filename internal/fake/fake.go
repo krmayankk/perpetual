@@ -28,6 +28,9 @@ var work = map[string][2][]string{ // steps, then what changed and what is still
 	plan[3].Title: {{"Collecting ways to get it wrong", "Writing a message for each"}, {"Bad input gets a message that says where it went wrong", "Messages are in English only"}},
 }
 
+// StuckWord in a goal makes the script stop and ask for help on one task, to show what that looks like.
+const StuckWord = "(get stuck)"
+
 // Run plays one role. pace is how long each step takes.
 func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 	var b store.Brief
@@ -41,6 +44,11 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 	}
 	if n := len(b.Notes); n > 0 {
 		say("I have your note: " + b.Notes[n-1])
+	}
+	if strings.Contains(b.Goal, StuckWord) && b.Task == plan[1].Title && len(b.Notes) == 0 {
+		say("Looking for a way to do this within the rules")
+		return enc.Encode(store.Report{Type: "stuck", Text: "The quick way is to download a parser, but I have no network access and should not work around that.",
+			Need: "May I write a small parser myself instead?"})
 	}
 	switch b.Role {
 	case "planner":

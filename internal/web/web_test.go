@@ -56,6 +56,8 @@ func history(t *testing.T) *store.Store {
 	g = next("worker")
 	do(s.Fail(g.Run, "lost", "quiet"))
 	do(s.Refused(g.Run, store.Report{Type: "handoff"}))
+	report(next("worker"), store.Report{Type: "stuck", Text: hostile, Need: "n"})
+	do(s.Answer(req(), 2, hostile))
 	report(next("worker"), store.Report{Type: "handoff", Changed: "x", Risk: "y"})
 	report(next("verifier"), store.Report{Type: "verdict", Checks: []store.Check{{Name: "c", Output: hostile}}})
 	report(next("worker"), store.Report{Type: "handoff"})

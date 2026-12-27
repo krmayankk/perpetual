@@ -272,6 +272,54 @@ func TestI6KillingOneGoalLeavesTheOtherAlone(t *testing.T) {
 	}
 }
 
+// An agent that cannot finish within the rules has an honest way out, in every role.
+func TestStuckAsksTheOwnerAndTheAnswerPutsItBack(t *testing.T) {
+	stuck := Report{Type: "stuck", Text: "it needs a password I was not given", Need: "another way in"}
+	s := open(t)
+	must(t, s.AddGoal(Request{"t", "1"}, "g"))
+	for i, step := range []struct {
+		role string
+		then Report
+	}{{"planner", plan}, {"worker", Report{Type: "handoff"}}, {"verifier", pass}} {
+		g := next(t, s, step.role)
+		if !strings.Contains(g.Brief.Rules, "safe, lawful and honest") || !strings.Contains(g.Brief.Rules, "stuck") {
+			t.Fatal("the rules are missing from the brief")
+		}
+		if _, err := s.Accept(g.Run, g.Fence, Report{Type: "stuck"}); !errors.Is(err, ErrInvalid) {
+			t.Fatal("stuck without a reason:", err)
+		}
+		accept(t, s, g, stuck)
+		if got := state(t, s, "task", g.Task); got != "blocked" {
+			t.Fatal(got)
+		}
+		if again, _ := s.Next("x", step.role, time.Minute); again != nil {
+			t.Fatal("it was handed out before the owner answered")
+		}
+		must(t, s.Answer(Request{"a", fmt.Sprint(i)}, g.Task, "use the test account"))
+		g = next(t, s, step.role)
+		if g.Brief.Attempt != 1 || !strings.Contains(strings.Join(g.Brief.Notes, ""), "test account") {
+			t.Fatalf("stopping was held against it, or the answer was lost: %+v", g.Brief)
+		}
+		accept(t, s, g, step.then)
+	}
+	if g := next(t, s, "worker"); len(g.Brief.Notes) != 0 {
+		t.Fatal("an answer about one task reached another")
+	}
+	if err := s.Answer(Request{"a", "late"}, 2, "x"); !errors.Is(err, ErrGone) {
+		t.Fatal("answered a task that is not blocked:", err)
+	}
+}
+
+func TestRejectedTooOftenGoesBackToTheWorkerOnceAnswered(t *testing.T) {
+	s := planned(t)
+	for range maxStrikes {
+		accept(t, s, next(t, s, "worker"), Report{Type: "handoff"})
+		accept(t, s, next(t, s, "verifier"), fail)
+	}
+	must(t, s.Answer(Request{"a", "1"}, 2, "try again"))
+	next(t, s, "worker")
+}
+
 func TestThreeStrikesAsksAPerson(t *testing.T) {
 	s := planned(t)
 	for range maxStrikes {
@@ -308,6 +356,8 @@ func TestEventsAloneExplainTheState(t *testing.T) {
 				s.Kill(req, 1+rng.Int63n(5))
 			case n == 4:
 				s.Release(req)
+			case n == 5:
+				s.Answer(req, 1+rng.Int63n(20), "x")
 			case n < 12:
 				role := []string{"planner", "worker", "verifier"}[rng.Intn(3)]
 				if g, err := s.Next(role, role, time.Minute); err != nil {
@@ -320,6 +370,9 @@ func TestEventsAloneExplainTheState(t *testing.T) {
 				r := map[string]Report{"planner": plan, "worker": {Type: "handoff"}, "verifier": pass}[g.Brief.Role]
 				if g.Brief.Role == "verifier" && rng.Intn(2) == 0 {
 					r = fail
+				}
+				if rng.Intn(6) == 0 {
+					r = Report{Type: "stuck", Text: "x", Need: "y"}
 				}
 				if rng.Intn(4) == 0 {
 					s.Fail(g.Run, []string{"failed", "lost"}[rng.Intn(2)], "x")
@@ -390,7 +443,7 @@ func fold(events []Event) map[string]string {
 			st[task] = "verified"
 		case "handoff":
 			st[task] = "submitted"
-		case "task.returned", "task.blocked":
+		case "task.returned", "task.blocked", "answer":
 			st[task] = b.State
 		}
 	}

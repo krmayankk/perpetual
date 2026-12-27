@@ -35,7 +35,7 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 	mux.HandleFunc("POST /command", func(w http.ResponseWriter, r *http.Request) {
 		var c struct {
 			ID, Do, Text string
-			Goal         int64
+			Goal, Task   int64
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&c); err != nil || c.ID == "" {
 			reply(w, nil, fmt.Errorf("%w: a command needs an id", store.ErrInvalid))
@@ -48,6 +48,8 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 			err = s.AddGoal(req, c.Text)
 		case "note":
 			err = s.AddNote(req, c.Goal, c.Text)
+		case "answer":
+			err = s.Answer(req, c.Task, c.Text)
 		case "kill":
 			if err = s.Kill(req, c.Goal); err == nil {
 				err = controller.EndCancelled(s)

@@ -98,6 +98,21 @@ func fakes() (team []controller.Agent) {
 	return team
 }
 
+func TestAStuckAgentWaitsForTheOwnerWhileOthersCarryOn(t *testing.T) {
+	s := open(t, t.TempDir())
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "one (get stuck)"))
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "2"}, "two"))
+	start(t, s, fakes(), nil)
+	eventually(t, "the other goal is achieved", func() bool { return count(t, s, "goal.achieved") == 1 && count(t, s, "stuck") == 1 })
+	events, _ := s.Events(0, 1000)
+	for _, e := range events {
+		if e.Type == "stuck" {
+			must(t, s.Answer(store.Request{Source: "t", ID: "a"}, e.Task, "yes"))
+		}
+	}
+	eventually(t, "both goals achieved", func() bool { return count(t, s, "goal.achieved") == 2 })
+}
+
 func shell(script string) []controller.Agent {
 	return []controller.Agent{{Name: "planner", Role: "planner", Command: []string{"/bin/sh", "-c", script}}}
 }
