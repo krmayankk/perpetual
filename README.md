@@ -3,93 +3,99 @@
 An always-on harness for software engineering agents. Give it goals and the checks that define done. It plans,
 builds, verifies and keeps going until each goal is proven, stopped or out of budget.
 
-**Status: early.** What runs today is an experiment in Python: one agent, one goal at a time, a kill switch, a
-spending cap and a live page. It has only run with a scripted stand-in for the model. The core is about to be
-rebuilt in Go to the design below.
+**Status: early.** The Go core hands tasks between a planner, two workers and a verifier, and shows all of it on a
+live page. The agents are scripted: their words and results are made up, and no model has run yet. The handoffs,
+leases, rejections and kills are real.
 
 - [`PLAN.md`](PLAN.md): the design, its rules and the order of work
 - [`docs/GAP.md`](docs/GAP.md): what exists today against that design
 - [`PRIOR_ART.md`](PRIOR_ART.md): what we learned from pstack, Gas Town and others
 - [`docs/adr/`](docs/adr/): decisions, and what we turned down
 
-The rest of this page describes the experiment.
-
 ## Try it, free
 
-Needs Linux, Docker and Python 3.12.
+Needs Linux and Go.
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e .
-.venv/bin/perpetual serve --demo      # then open http://127.0.0.1:8420
+go run ./cmd/perpetual serve      # then open http://127.0.0.1:8421
 ```
 
-The demo's model is a script that always builds the same calculator. The engine, sandbox, tests
-and the bug it hits are real.
+Start a goal and watch it move. Whatever you ask for, the scripted team builds the same calculator, and the
+verifier rejects one task so you can see it go back.
 
-## Use it with Claude
+| View | Shows |
+| --- | --- |
+| Team | Who is working on what, and each task's progress |
+| Conversation | Who said what to whom, in plain words |
+| Record | Every event as stored, and the event that caused it |
+| State | The harness's own tables: tasks, leases, runs, inbox |
 
-```bash
-ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-.venv/bin/perpetual serve --cap 5     # at most $5 a day
-```
+Click anything for its details.
 
 ## Stopping it
 
+"Stop everything" on the page, or:
+
 ```bash
-.venv/bin/perpetual kill              # or "Stop everything" on the page
-.venv/bin/perpetual release           # allow new goals again
+go run ./cmd/perpetual kill       # add a goal number to stop only that goal
+go run ./cmd/perpetual release    # let new goals in again
 ```
 
-`kill` works even if the engine is stuck: it writes to the event record and removes the
-containers itself. It stays on across restarts, and stopped runs never come back. A model call
-already in flight is dropped, but may still be billed, so the budget counts it in full.
+`kill` works on the database and the processes directly, so it does not need the harness to answer. It stays on
+across restarts, and stopped goals never come back.
 
 ## How it works
 
 ```
- you ──goal──▶ engine ──asks──▶ builder (Claude) ──tool call──▶ sandbox (container)
-                 ▲                                                   │
-                 └────────────── result, recorded ───────────────────┘
+ you ──goal──▶ controller ──brief──▶ planner ──plan──▶ controller
+                   │  ▲
+             brief │  │ handoff          each agent is a process: one brief in,
+                   ▼  │                  reports out, one JSON object per line
+                 worker
+                                         a rejected task goes back to a worker
+              controller ──brief──▶ verifier ──verdict──▶ controller
 ```
 
-1. **One table of events is the only state.** Goals, model calls, tool results and kills are rows
-   that can be added but never changed. The page, the budget and the agent's own memory of the
-   conversation are all computed from it.
-2. **One gate lets actions start.** Checking the kill switch, checking the budget and recording
-   the action happen in a single database transaction. Checking first and acting later would leave
-   a gap where a kill or a second worker could slip in.
-3. **The engine is ordinary code.** The agent decides what to build. It does not decide whether it
-   may spend, whether it is finished, or whether it has been stopped.
-4. **"Done" is a command that succeeds.** The engine runs it, not the agent. Yours is used if you
-   gave one. Otherwise the agent chooses, which is weak evidence until a separate verifier exists.
+1. **The controller is ordinary code.** Agents never talk to each other and never touch the database. They report,
+   and the controller decides whether the report counts.
+2. **State and history change together.** Every change and the event explaining it are one SQLite transaction. The
+   database itself refuses illegal state changes and edits to history.
+3. **A task has one holder.** The holder has a lease that runs out unless renewed, and a number, the fence, that goes
+   up each time the task changes hands. A worker that froze and woke up later has an old number, so its result
+   is refused.
+4. **Kill records first, then ends processes.** Once recorded, nothing in scope can start or have a result accepted,
+   even if a process is slow to die.
 
-### Why trust the gate
+### Why trust it
 
-[`spec/Gate.tla`](spec/Gate.tla) describes the gate, with workers racing, kills and crashes at any
-moment. The TLC model checker visits every state the model can reach (38,017 with three runs and
-two workers) and confirms:
-
-- spending, including calls still in flight, never passes the cap
-- nothing starts for a run that has been stopped
-- a run is only done if its check passed
-- a run that has ended stays ended
-
-It also checks the tempting design, look first and act later, and must find it broken. A model
-proves the design and not the code, so `tests/test_store.py` races real database connections
-against the same rules.
+[`spec/Lease.tla`](spec/Lease.tla) models tasks changing hands with frozen workers and kills at any moment. The TLC
+model checker visits every state the model can reach (5,947 with two tasks) and must also find the version without
+fences broken. A model proves the design and not the code, so the tests run the same rules against the real store:
+random histories, many agents asking at once, agents that ignore signals, and a kill while the harness is frozen.
 
 ## Limits
 
-- **The sandbox is a container, not a virtual machine.** It has no network, no keys, no extra
-  privileges and a read-only system. A Linux kernel flaw could still let code out.
-- **No network also means no package downloads.** The agent chooses among Python, Node, Go, C and C++.
-- **The cap relies on the prices in `model.py`** and on a cautious estimate of each call's size.
-  Set a spend limit in the Claude Console as well.
+- **Agents are not sandboxed yet.** They are ordinary processes with an empty environment. That is fine for a script
+  and not for a model, so the sandbox arrives with the first real agent.
+- **A process that leaves its group outlives a kill.** Its results are still refused. The sandbox closes this too.
+- **No spending cap in the Go core yet,** because nothing in it can spend.
+- **Crash recovery is basic.** Interrupted tasks go back in the queue, tested for one crash and not yet for many.
 - **The page has no login.** It listens on this machine only and refuses requests from other sites.
 
 ## Checks
 
 ```bash
+go test ./...       # the page test needs Chrome
+./spec/check.sh     # needs Java
+```
+
+## The first experiment, in Python
+
+One agent, one goal at a time, with a container sandbox, a spending cap and a Claude adapter that has only run
+against a fake of the API. It is deleted once the Go core can do the same.
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e .
+.venv/bin/perpetual serve --demo                  # free, then open http://127.0.0.1:8420
 .venv/bin/python -m unittest discover -s tests    # needs Docker
-./spec/check.sh                                   # needs Java
 ```
