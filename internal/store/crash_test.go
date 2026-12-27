@@ -150,6 +150,14 @@ func crashLane(t *testing.T, binary string, crashes int, seed int64, cut, killed
 					break
 				}
 				if time.Now().After(end) {
+					s, err := Open(home)
+					must(t, err)
+					defer s.Close()
+					events, err := s.Events(0, 1e6)
+					must(t, err)
+					for _, e := range events[max(0, len(events)-12):] {
+						t.Logf("%d %s %.400s", e.Seq, e.Type, e.Body)
+					}
 					t.Fatalf("%d of %d goals achieved", goals, asked)
 				}
 			}

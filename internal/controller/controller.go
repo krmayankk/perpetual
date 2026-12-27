@@ -277,7 +277,8 @@ func (c *Controller) listen(g *store.Grant, f *files, out io.Reader) string {
 			return "it sent something that is not a report"
 		}
 		r.Work = f.commit
-		if r.Type == "handoff" {
+		// Nothing changed is fine if its copy held an earlier try: it says that one was right, so check it again.
+		if r.Type == "handoff" && (len(r.Patch) > 0 || !f.tried) {
 			var err error
 			if r.Work, err = c.Projects.Apply(g.Goal, f.commit, r.Patch, g.Brief.Task+"\n\n"+r.Changed); err != nil {
 				return err.Error()
@@ -306,7 +307,10 @@ func (c *Controller) listen(g *store.Grant, f *files, out io.Reader) string {
 }
 
 // files is what a run works on: a commit, packed for the agent to unpack.
-type files struct{ commit, pack, scratch string }
+type files struct {
+	commit, pack, scratch string
+	tried                 bool // the commit holds an earlier try that is not accepted yet
+}
 
 func (f *files) remove() {
 	if f.pack != "" {
@@ -342,7 +346,7 @@ func (c *Controller) files(g *store.Grant) (*files, error) {
 			return nil, c.Store.Clashed(g, conflicts)
 		}
 		if len(conflicts) == 0 {
-			f.commit = commit
+			f.commit, f.tried = commit, true
 		}
 	} else if g.Brief.Role == "verifier" {
 		return nil, errors.New("there is nothing to check")
