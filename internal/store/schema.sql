@@ -67,6 +67,15 @@ CREATE TABLE IF NOT EXISTS lease (
   expires INTEGER NOT NULL            -- unix milliseconds
 );
 
+-- One row per model call. The most it could cost is set aside before it is sent, and replaced by the
+-- real cost afterwards. If we crash in between, the larger number stays.
+CREATE TABLE IF NOT EXISTS spend (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  run     INTEGER NOT NULL REFERENCES run(id),
+  micros  INTEGER NOT NULL CHECK (micros >= 0), -- millionths of a dollar
+  settled INTEGER NOT NULL DEFAULT 0
+);
+
 -- Every legal state change. The database refuses the rest, whoever asks.
 CREATE TABLE IF NOT EXISTS legal (what TEXT, old TEXT, new TEXT, PRIMARY KEY (what, old, new));
 INSERT OR IGNORE INTO legal VALUES

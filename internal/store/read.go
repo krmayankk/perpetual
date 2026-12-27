@@ -67,7 +67,10 @@ func (s *Store) Snapshot() (map[string][]map[string]any, error) {
 		            (SELECT group_concat(a.after, ', ') FROM task_after a JOIN task b ON b.id = a.after
 		             WHERE a.task = t.id AND b.state <> 'verified') AS waiting_for
 		          FROM task t LEFT JOIN lease l ON l.task = t.id LEFT JOIN run r ON r.id = l.run ORDER BY t.id DESC LIMIT 200`,
-		"runs":  `SELECT id, task, agent, role, state, fence, pid FROM run WHERE ? ORDER BY id DESC LIMIT 200`,
+		"runs": `SELECT id, task, agent, role, state, fence, pid FROM run WHERE ? ORDER BY id DESC LIMIT 200`,
+		"spending": `SELECT s.id, s.run, r.agent, printf('$%.4f', s.micros / 1e6) AS cost,
+		               CASE s.settled WHEN 1 THEN 'final' ELSE 'the most it could be' END AS amount
+		             FROM spend s JOIN run r ON r.id = s.run WHERE ? ORDER BY s.id DESC LIMIT 200`,
 		"inbox": `SELECT i.source, i.external_id AS request, e.type, e.seq FROM inbox i JOIN event e ON e.id = i.event WHERE ? ORDER BY e.seq DESC LIMIT 200`,
 	} {
 		rows, err := s.db.Query(query, time.Now().UnixMilli())

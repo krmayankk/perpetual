@@ -25,7 +25,7 @@ import (
 func TestI8CrashSafety(t *testing.T) {
 	total, _ := strconv.Atoi(os.Getenv("PERPETUAL_CRASHES"))
 	if total == 0 {
-		total = 80
+		total = 160
 	}
 	binary := filepath.Join(t.TempDir(), "perpetual")
 	if out, err := exec.Command("go", "build", "-o", binary, "../../cmd/perpetual").CombinedOutput(); err != nil {
