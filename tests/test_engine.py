@@ -83,6 +83,13 @@ class EngineTest(unittest.TestCase):
         t.join(10)
         self.assertFalse(t.is_alive())
 
+    def test_the_agent_can_stop_honestly(self):
+        e = self.engine([[use("stuck", reason="it needs a password", need="another way in")]])
+        run, t = self.start(e)
+        t.join(20)
+        self.assertEqual(e.store.status(run), "failed")
+        self.assertIn("needs a password", e.store.events()[-1]["body"]["reason"])
+
     def test_kill_interrupts_a_running_command(self):
         e = self.engine([[use("run", command="touch started; sleep 60; touch finished")]])
         run, t = self.start(e)

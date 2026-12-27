@@ -1,7 +1,7 @@
 # perpetual
 
 An always-on harness for software engineering agents. Give it goals and the checks that define done. It plans,
-builds, verifies and keeps going until each goal is proven, stopped or out of budget.
+builds, verifies and keeps going until each goal is proven, stopped or needs your answer.
 
 **Status: early.** The Go core hands tasks between a planner, two workers and a verifier, and shows all of it on a
 live page. The agents are scripted: their words and results are made up, and no model has run yet. The handoffs,
@@ -30,7 +30,17 @@ verifier rejects one task so you can see it go back.
 | Record | Every event as stored, and the event that caused it |
 | State | The harness's own tables: tasks, leases, runs, inbox |
 
-Click anything for its details.
+Click anything for its details. Put `(get stuck)` in a goal to see an agent stop and ask you something.
+
+## Staying safe
+
+"Always on" does not mean "at any cost". Every agent gets [the same rules](internal/store/rules.md) with every task:
+work only towards the goal, stay lawful and honest, treat limits as answers, never fake a check. If it cannot finish
+that way, it says it is stuck. The task then waits for your answer, nothing is held against it, and other work
+carries on.
+
+Rules in a prompt only ask. Whether a real model follows them is not tested yet, because none has run. What enforces
+them is outside the agent: a separate verifier and the kill switch today, a sandbox before the first real model.
 
 ## Stopping it
 

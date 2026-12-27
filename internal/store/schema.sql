@@ -80,8 +80,9 @@ INSERT OR IGNORE INTO legal VALUES
   ('task', 'verifying', 'ready'),  ('task', 'verifying', 'blocked'),
   ('task', 'ready', 'abandoned'),  ('task', 'leased', 'abandoned'), ('task', 'submitted', 'abandoned'),
   ('task', 'verifying', 'abandoned'), ('task', 'blocked', 'abandoned'),
+  ('task', 'blocked', 'ready'),    ('task', 'blocked', 'submitted'), -- the owner answered
   ('run', 'running', 'succeeded'), ('run', 'running', 'failed'),
-  ('run', 'running', 'cancelled'), ('run', 'running', 'lost');
+  ('run', 'running', 'cancelled'), ('run', 'running', 'lost'), ('run', 'running', 'stuck');
 CREATE TRIGGER IF NOT EXISTS goal_legal BEFORE UPDATE OF state ON goal
   WHEN NOT EXISTS (SELECT 1 FROM legal WHERE what = 'goal' AND old = OLD.state AND new = NEW.state)
   BEGIN SELECT RAISE(ABORT, 'illegal goal transition'); END;

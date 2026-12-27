@@ -22,6 +22,11 @@ import (
 //go:embed schema.sql
 var schema string
 
+// Rules go to every agent with every task. They ask; the sandbox, the checks and the kill switch enforce.
+//
+//go:embed rules.md
+var Rules string
+
 const (
 	maxStrikes = 3  // then the task waits for a person
 	maxTasks   = 50 // in one plan
@@ -219,6 +224,29 @@ func (s *Store) AddNote(r Request, goal int64, text string) error {
 	})
 }
 
+// Answer gives the owner's guidance on a blocked task and puts it back to work.
+func (s *Store) Answer(r Request, task int64, text string) error {
+	return s.once(r, func(t *tx) (string, error) {
+		var goal int64
+		var state, role, ended string
+		if !t.get(`SELECT t.goal, t.state, r.role, r.state FROM task t JOIN run r ON r.task = t.id
+		           WHERE t.id = ? ORDER BY r.id DESC LIMIT 1`, []any{task}, &goal, &state, &role, &ended) || state != "blocked" {
+			return "", ErrGone
+		}
+		if text == "" {
+			return "", fmt.Errorf("%w: the answer is empty", ErrInvalid)
+		}
+		back := roles[role].from
+		if ended == "succeeded" { // the verifier did its job and rejected the work, so the work is redone
+			back = "ready"
+		}
+		event := t.emit(Event{Type: "answer", Actor: "human", Recipient: "controller", Goal: goal, Task: task},
+			body{"text": text, "state": back})
+		t.do(`UPDATE task SET state = ?, strikes = 0, cause = ? WHERE id = ?`, back, event, task)
+		return event, nil
+	})
+}
+
 // Kill stops one goal, or everything if goal is 0. When it returns, nothing in scope can start
 // or have a result accepted. The caller must then end the processes.
 func (s *Store) Kill(r Request, goal int64) error {
@@ -266,6 +294,7 @@ type Brief struct {
 	Attempt int64    `json:"attempt"`
 	Finding string   `json:"finding,omitempty"` // why the last attempt was rejected
 	Notes   []string `json:"notes,omitempty"`   // guidance from the owner
+	Rules   string   `json:"rules"`
 }
 
 // Grant is a run that has been given a task.
@@ -306,11 +335,12 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 			&g.Task, &goal, &g.Brief.Goal, &g.Brief.Task, &g.Brief.Proof, &g.Brief.Finding, &strikes, &cause) {
 			return nil
 		}
-		g.Brief.Role, g.Brief.Attempt = role, strikes+1
+		g.Brief.Role, g.Brief.Attempt, g.Brief.Rules = role, strikes+1, Rules
 		if role == "verifier" {
 			g.Brief.Finding = "" // judge the work, not its history
 		}
-		for _, id := range t.list(`SELECT seq FROM event WHERE type = 'note' AND goal = ? ORDER BY seq`, goal) {
+		for _, id := range t.list(`SELECT seq FROM event WHERE goal = ? AND (type = 'note' OR type = 'answer' AND task = ?)
+		                            ORDER BY seq`, goal, g.Task) {
 			var note string
 			t.get(`SELECT json_extract(body, '$.text') FROM event WHERE seq = ?`, []any{id}, &note)
 			g.Brief.Notes = append(g.Brief.Notes, note)
@@ -380,11 +410,12 @@ func (t *tx) held(run, fence int64) (h holding, err error) {
 
 // Report is one message from an agent. It is untrusted: the role decides what it may contain.
 type Report struct {
-	Type    string  `json:"type"` // progress | plan | handoff | verdict
+	Type    string  `json:"type"` // progress | stuck | plan | handoff | verdict
 	Text    string  `json:"text,omitempty"`
 	Tasks   []Draft `json:"tasks,omitempty"`   // plan
 	Changed string  `json:"changed,omitempty"` // handoff
 	Risk    string  `json:"risk,omitempty"`    // handoff
+	Need    string  `json:"need,omitempty"`    // stuck: what would let it carry on
 	Pass    bool    `json:"pass,omitempty"`    // verdict
 	Checks  []Check `json:"checks,omitempty"`  // verdict
 }
@@ -414,6 +445,14 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 		case r.Type == "progress":
 			t.emit(e, body{"text": r.Text})
 			return nil
+		case r.Type == "stuck":
+			// Every role may stop honestly. If claiming success were the only way out, agents would claim it.
+			if r.Text == "" || r.Need == "" {
+				return fmt.Errorf("%w: say what is in the way and what you need", ErrInvalid)
+			}
+			event := t.emit(e, body{"text": r.Text, "need": r.Need})
+			t.endRun(run, "stuck", "", event)
+			t.block(h.goal, h.task, event, r.Text, r.Need)
 		case r.Type == "plan" && h.role == "planner":
 			err = t.plan(e, h, r)
 		case r.Type == "handoff" && h.role == "worker":
@@ -517,13 +556,20 @@ func (t *tx) endRun(run int64, state, why, cause string) {
 func (t *tx) strike(goal, task int64, back, cause, why string) {
 	var strikes int64
 	t.get(`UPDATE task SET strikes = strikes + 1 WHERE id = ? RETURNING strikes`, []any{task}, &strikes)
-	kind, to := "task.returned", "controller"
 	if strikes >= maxStrikes {
-		back, kind, to = "blocked", "task.blocked", "human"
+		t.block(goal, task, cause, why, "It failed too many times. What should it do differently?")
+		return
 	}
-	event := t.emit(Event{Type: kind, Actor: "controller", Recipient: to, Goal: goal, Task: task, Cause: cause},
+	event := t.emit(Event{Type: "task.returned", Actor: "controller", Recipient: "controller", Goal: goal, Task: task, Cause: cause},
 		body{"why": why, "strikes": strikes, "state": back})
 	t.settle(task, back, event)
+}
+
+// block hands a task to the owner. Everything else carries on.
+func (t *tx) block(goal, task int64, cause, why, need string) {
+	event := t.emit(Event{Type: "task.blocked", Actor: "controller", Recipient: "human", Goal: goal, Task: task, Cause: cause},
+		body{"why": why, "need": need, "state": "blocked"})
+	t.settle(task, "blocked", event)
 }
 
 // Fail ends a run that gave no usable result. Lost runs were cut off by us, so they do not count
