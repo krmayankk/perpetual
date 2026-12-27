@@ -29,6 +29,7 @@ holds the sandbox, the spending cap and a Claude adapter that has only run again
 | I10 Neutral core | Holds. The Go core knows only a command to start and JSON lines |
 | I11 Secrets stay out | Holds, and tested: agents start with an empty environment |
 | I12 No deploy without a way back | Not built. There is no deploy |
+| I13 An honest way out | **Holds** for the mechanism, tested in every role. Whether models use it needs evals |
 
 ## Keep, change, delete
 

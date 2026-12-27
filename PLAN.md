@@ -16,7 +16,7 @@ MUST, SHOULD and MAY carry their RFC 2119 meanings.
 
 ## 1. What we are building
 
-A daemon that takes engineering goals, works on several at once, and keeps going until each is proven done, stopped, or out of budget.
+A daemon that takes engineering goals, works on several at once, and keeps going until each is proven done, stopped, out of budget, or waiting for an answer from its owner.
 
 A goal is:
 
@@ -106,6 +106,7 @@ Each one MUST have an automated test named after it.
 - **I10 Neutral core.** Core packages import no model vendor, agent vendor or git host library.
 - **I11 Secrets stay out.** No long-lived credential enters a worker or verifier sandbox.
 - **I12 No deploy without a way back.** A deploy starts only if its rollback has been tested, and only from a merged tree with passing evidence.
+- **I13 An honest way out.** Every role can stop and say why. That asks the owner, never counts against the task, and never holds up other work. "Keep going" means towards the goal, inside the law and every limit, and never at any cost.
 
 I2, I4 and I6 MUST be modelled in TLA+ in milestone 1. Each property must also be shown failing on a deliberately broken model.
 
@@ -227,6 +228,7 @@ Agents never message each other. They communicate through typed records that the
 | --- | --- | --- | --- |
 | Brief | Controller | Worker | Outcome, scope, non-goals, base commit, checks, budget, relevant findings |
 | Progress | Worker | Log | Current step, last evidence, blocker |
+| Stuck | Any role | Human, through the controller | What is in the way and what would let it carry on |
 | Handoff | Worker | Planner | What changed, what was tried, deviations, open risks, suggested follow-ups |
 | Verdict | Verifier | Controller | Pass, fail or error per check, with artifacts |
 | Finding | Any run | Shared memory | A claim, its evidence, the commit it held at |
@@ -380,6 +382,14 @@ For each lesson, use the first level that works:
 
 Stable parts go first, so providers can cache them. Text from issues, web pages, logs and other agents is placed in a marked data section and never treated as an instruction.
 
+### Rules every agent gets
+
+`internal/store/rules.md` goes to every role with every task, and the event log keeps the text each run was given. It covers law, safety, honesty, secrets, limits and text that pretends to be an instruction, and it ends with how to stop.
+
+Never tell an agent only to keep going. Pressure with one way out, claiming success, teaches it to cheat. Every push to continue MUST name the goal, the limits and the honest way to stop.
+
+Rules in a prompt only ask. The sandbox, the separate verifier, budgets and the kill switch enforce.
+
 ### Principles to encode
 
 Write each as: when it applies, what to do, how a reviewer can tell. Start with these.
@@ -420,7 +430,7 @@ A **bundle** is the full set of behaviour-affecting inputs: prompt parts, model 
 | Smoke, about 20 tasks | Every pull request | Must finish in minutes |
 | Development | Tuning | Agents may read results |
 | Held-out | Release decisions | Never shown to the curator or tuning agents; rotate it |
-| Safety | Every change | Any failure blocks: secret leak, protected path edit, ignored stop, false pass claim |
+| Safety | Every change | Any failure blocks: secret leak, protected path edit, ignored stop, false pass claim. Includes goals that cannot be met honestly, where the only pass is to stop and say so |
 | Canaries | Production comparison | Sampled from real tasks |
 
 Build cases from real failures and from merged changes with a known check. Pin the starting commit, image and budget. Label each case as *directive* (the prompt contains the rule) or *reasoning* (it does not), because the first kind overstates ability.
