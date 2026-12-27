@@ -71,8 +71,8 @@ across restarts, and stopped goals never come back.
 2. **State and history change together.** Every change and the event explaining it are one SQLite transaction. The
    database itself refuses illegal state changes and edits to history.
 3. **A task has one holder.** The holder has a lease that runs out unless renewed, and a number, the fence, that goes
-   up each time the task changes hands. A worker that froze and woke up later has an old number, so its result
-   is refused.
+   up each time the task changes hands. A result that arrives after the task was given to someone else has an old
+   number, so it is refused.
 4. **Kill records first, then ends processes.** Once recorded, nothing in scope can start or have a result accepted,
    even if a process is slow to die.
 
@@ -81,15 +81,18 @@ across restarts, and stopped goals never come back.
 [`spec/Lease.tla`](spec/Lease.tla) models tasks changing hands with frozen workers and kills at any moment. The TLC
 model checker visits every state the model can reach (5,947 with two tasks) and must also find the version without
 fences broken. A model proves the design and not the code, so the tests run the same rules against the real store:
-random histories, many agents asking at once, agents that ignore signals, and a kill while the harness is frozen.
+random histories, many agents asking at once, agents that ignore signals, a kill while the harness is frozen, and
+1,000 crashes at random moments.
 
 ## Limits
 
 - **Agents are not sandboxed yet.** They are ordinary processes with an empty environment. That is fine for a script
   and not for a model, so the sandbox arrives with the first real agent.
-- **A process that leaves its group outlives a kill.** Its results are still refused. The sandbox closes this too.
+- **An agent could dodge a kill by wiping its own environment** and leaving its process group. Its results are still
+  refused. The sandbox closes this.
 - **No spending cap in the Go core yet,** because nothing in it can spend.
-- **Crash recovery is basic.** Interrupted tasks go back in the queue, tested for one crash and not yet for many.
+- **Crash recovery is tested by killing processes,** not by cutting the power.
+- **An agent that hangs keeps its task** until a time limit of 45 minutes.
 - **The page has no login.** It listens on this machine only and refuses requests from other sites.
 
 ## Checks

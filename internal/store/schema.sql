@@ -58,8 +58,7 @@ CREATE TABLE IF NOT EXISTS run (
   state   TEXT NOT NULL DEFAULT 'running',
   fence   INTEGER NOT NULL,
   started TEXT NOT NULL REFERENCES event(id),
-  pid     INTEGER NOT NULL DEFAULT 0,
-  born    INTEGER NOT NULL DEFAULT 0  -- process start time: a reused pid is not our process
+  pid     INTEGER NOT NULL DEFAULT 0  -- shown to people; processes are found by their tag
 );
 CREATE TABLE IF NOT EXISTS lease (
   task    INTEGER PRIMARY KEY REFERENCES task(id),

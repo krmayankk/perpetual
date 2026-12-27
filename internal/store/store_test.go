@@ -244,7 +244,7 @@ func TestI6StopWins(t *testing.T) {
 	if _, err := s.Accept(w.Run, w.Fence, Report{Type: "handoff"}); !errors.Is(err, ErrStale) {
 		t.Fatal("a stopped run's result counted:", err)
 	}
-	if err := s.Attach(w, 1, 1); !errors.Is(err, ErrStale) {
+	if err := s.Attach(w, 1); !errors.Is(err, ErrStale) {
 		t.Fatal("a stopped run was allowed to begin:", err)
 	}
 	if err := s.AddGoal(Request{"t", "2"}, "g"); !errors.Is(err, ErrHalted) {

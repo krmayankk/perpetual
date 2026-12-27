@@ -117,6 +117,19 @@ func shell(script string) []controller.Agent {
 	return []controller.Agent{{Name: "planner", Role: "planner", Command: []string{"/bin/sh", "-c", script}}}
 }
 
+// agentPid is the process of the only running agent, or 0.
+func agentPid(t *testing.T, s *store.Store) int {
+	t.Helper()
+	snap, err := s.Snapshot()
+	must(t, err)
+	for _, r := range snap["runs"] {
+		if r["state"] == "running" {
+			return int(r["pid"].(int64))
+		}
+	}
+	return 0
+}
+
 func groupAlive(pid int) bool { return syscall.Kill(-pid, 0) == nil }
 
 func TestTheTeamFinishesTwoGoals(t *testing.T) {
@@ -137,10 +150,7 @@ func TestI6StubbornAgentsAndTheirChildrenEnd(t *testing.T) {
 	start(t, s, shell(`trap "" TERM INT HUP; sleep 60 & while :; do sleep 1; done`), nil)
 	var pid int
 	eventually(t, "the agent started", func() bool {
-		p, _ := s.Processes("running")
-		if len(p) == 1 {
-			pid = p[0].Pid
-		}
+		pid = agentPid(t, s)
 		return pid != 0
 	})
 	must(t, s.Kill(store.Request{Source: "t", ID: "k"}, 0))
@@ -161,9 +171,8 @@ func TestI6KillWorksWhenTheHarnessIsStuck(t *testing.T) {
 	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
 	var pid int
 	eventually(t, "the agent started", func() bool {
-		p, _ := s.Processes("running")
-		if len(p) == 1 && count(t, s, "progress") > 0 {
-			pid = p[0].Pid
+		if count(t, s, "progress") > 0 {
+			pid = agentPid(t, s)
 		}
 		return pid != 0
 	})
@@ -234,12 +243,61 @@ func TestRestartPutsTheTaskBack(t *testing.T) {
 	s := open(t, home)
 	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
 	eventually(t, "work started", func() bool { return count(t, s, "progress") > 0 })
-	left, _ := s.Processes("running")
+	pid := agentPid(t, s)
 	must(t, serve.Process.Kill())
 	serve.Wait()
-	eventually(t, "the agent died with the harness", func() bool { return !groupAlive(left[0].Pid) })
+	eventually(t, "the agent died with the harness", func() bool { return !groupAlive(pid) })
 	start(t, s, fakes(), nil)
 	eventually(t, "the goal is achieved", func() bool { return count(t, s, "goal.achieved") == 1 })
+}
+
+// What an agent started must not outlive the harness's crash, nor a kill, even if it left the agent's process group.
+func TestLeftoversOfAnAgentAreEnded(t *testing.T) {
+	for _, how := range []string{"crash", "kill"} {
+		t.Run(how, func(t *testing.T) {
+			home := t.TempDir()
+			s := open(t, home)
+			must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
+			pids := filepath.Join(home, "pids")
+			helper := exec.Command(os.Args[0], "-test.run=TestHelperHarness")
+			helper.Env = append(os.Environ(), "HELPER_HOME="+home, "HELPER_SCRIPT=read b; sleep 60 & echo $! >>"+pids+"; setsid sleep 60 & echo $! >>"+pids+"; wait")
+			must(t, helper.Start())
+			defer func() { helper.Process.Kill(); helper.Wait() }()
+			var left []string
+			eventually(t, "both children started", func() bool {
+				raw, _ := os.ReadFile(pids)
+				left = strings.Fields(string(raw))
+				return len(left) == 2
+			})
+			if how == "crash" {
+				must(t, helper.Process.Kill())
+				helper.Wait()
+				start(t, s, nil, nil)
+			} else {
+				must(t, s.Kill(store.Request{Source: "t", ID: "k"}, 0))
+				must(t, controller.EndCancelled(s))
+			}
+			took := eventually(t, "the children ended", func() bool {
+				for _, pid := range left {
+					if raw, err := os.ReadFile("/proc/" + pid + "/stat"); err == nil && !strings.Contains(string(raw), ") Z ") {
+						return false
+					}
+				}
+				return true
+			})
+			if took > 5*time.Second {
+				t.Fatal(took)
+			}
+		})
+	}
+}
+
+// TestHelperHarness is not a test: it is a harness in its own process, for the test above to crash.
+func TestHelperHarness(t *testing.T) {
+	if home := os.Getenv("HELPER_HOME"); home != "" {
+		start(t, open(t, home), shell(os.Getenv("HELPER_SCRIPT")), nil)
+		time.Sleep(time.Minute)
+	}
 }
 
 func TestThePageTakesCommandsOnlyFromItself(t *testing.T) {

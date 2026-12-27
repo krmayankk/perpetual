@@ -29,29 +29,13 @@ func (s *Store) Halted() (on bool, err error) {
 	return on, err
 }
 
-// Process is a run that had a process when last heard of.
-type Process struct {
-	Run  int64
-	Pid  int
-	Born int64
-}
-
-// Processes lists runs in the given state that were attached to a process.
-func (s *Store) Processes(state string) ([]Process, error) {
-	rows, err := s.db.Query(`SELECT id, pid, born FROM run WHERE state = ? AND pid > 0`, state)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Process
-	for rows.Next() {
-		var p Process
-		if err := rows.Scan(&p.Run, &p.Pid, &p.Born); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+// Runs lists the runs in the given state.
+func (s *Store) Runs(state string) (runs []int64, err error) {
+	err = s.write(func(t *tx) error {
+		runs = t.list(`SELECT id FROM run WHERE state = ?`, state)
+		return nil
+	})
+	return runs, err
 }
 
 // Running lists every run believed to be alive, and whether its lease has run out.

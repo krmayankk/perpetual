@@ -8,7 +8,7 @@ holds the sandbox, the spending cap and a Claude adapter that has only run again
 | Milestone | State | Missing |
 | --- | --- | --- |
 | 0. Fake agent completes a goal in CI | Exit test passes | `SPEC.md` skeleton |
-| 1. Crash-safe core | Mostly built | 1,000 random crashes. The outbox waits for the first effect outside the harness |
+| 1. Crash-safe core | Mostly built | Stopping a run that shows no progress. The outbox waits for the first effect outside the harness |
 | 2. Independent proof | Sandbox only | Separate verifier, evidence, `replay`, a real agent |
 | 3. Live view and steering | Team, conversation, record, state, notes, kill | Replay, redirect, pause, trying the product |
 | 4 to 8 | Not started | |
@@ -22,9 +22,9 @@ holds the sandbox, the spending cap and a Claude adapter that has only run again
 | I3 Exactly-once effect | Holds for incoming requests. There are no outgoing effects yet |
 | I4 No proof, no merge | Not built. There is no merge |
 | I5 Separation | Partly. Only a verifier can pass a task, in its own process and without the worker's reasoning. The checks are scripted |
-| I6 Stop wins | Holds for agents that stay in their process group: 30 kills of one sleeping agent took 5 ms at worst. Tested with a frozen harness and agents that ignore signals |
+| I6 Stop wins | **Holds**, except for an agent that hides on purpose, which needs the sandbox. Tested with a frozen harness, agents that ignore signals, and children that detach |
 | I7 Bounded spend | Python only, per day. The Go core cannot spend yet |
-| I8 Crash safety | Partly. A restart puts the task back, tested for one crash |
+| I8 Crash safety | **Holds** for processes that die at random moments, over 1,000 crashes. Not tested with power loss |
 | I9 Attributable | Partly. Events name the run and model, with no bundle or evidence |
 | I10 Neutral core | Holds. The Go core knows only a command to start and JSON lines |
 | I11 Secrets stay out | Holds, and tested: agents start with an empty environment |

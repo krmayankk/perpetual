@@ -420,9 +420,13 @@ const fromHash = () => {
 };
 addEventListener("hashchange", fromHash);
 
+// A command keeps its id until the harness answers, so pressing the button again after a crash counts once.
+const unanswered = {};
 async function send(cmd) {
+  const key = JSON.stringify(cmd), id = unanswered[key] ??= crypto.randomUUID();
   try {
-    const r = await fetch("/command", {method: "POST", headers: {"X-Perpetual": "1"}, body: JSON.stringify({id: crypto.randomUUID(), ...cmd})});
+    const r = await fetch("/command", {method: "POST", headers: {"X-Perpetual": "1"}, body: JSON.stringify({id, ...cmd})});
+    delete unanswered[key];
     $("error").textContent = r.ok ? "" : (await r.json()).error; return r.ok;
   } catch { $("error").textContent = "The harness didn't answer. To stop it, run: perpetual kill"; }
 }
