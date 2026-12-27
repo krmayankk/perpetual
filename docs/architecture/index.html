@@ -96,7 +96,7 @@
   <h3>You press stop</h3>
   <figure id="fig-kill"></figure>
   <p><b>Record first, then end processes.</b> The other way round leaves a gap in which the controller sees a dead agent and starts a new one. <code>perpetual kill</code> does both steps itself, so it works even while the harness is frozen.</p>
-  <p>An agent may start programs of its own, and those can detach. So its environment carries a tag that they inherit, and a kill ends every process with that tag.</p>
+  <p>An agent may start programs of its own, and those can detach. So its environment carries a tag that they inherit, and a kill ends every process with that tag. The sandbox catches the ones that throw the tag away.</p>
   <h3>An agent stops to ask</h3>
   <p>If claiming success were the only way out, a stuck agent would claim success. So it can also say that it is stuck, and what it needs.</p>
   <figure id="fig-stuck"></figure>
@@ -114,7 +114,32 @@
     <tr><td>The harness</td><td>Every running task goes back. No failure is counted, because it was not the agent's fault</td></tr>
     <tr><td>The harness, as you press "Start a goal"</td><td>The page shows an error. Press again and it still counts once</td></tr>
   </table></div>
-  <p>A test kills the real program 1,000 times at random moments and checks after each that nothing is missing, contradictory, redone or left running. It does not cover power loss.</p>
+  <p>A test kills the real program 1,000 times at random moments and checks after each that nothing is missing, contradictory, redone or left running. Those runs are without the sandbox, for speed. With it, a crash is tested once. It does not cover power loss.</p>
+</section>
+
+<section id="sandbox" data-title="The sandbox">
+  <h2>The sandbox</h2>
+  <p>Rules in a prompt only ask. The sandbox enforces: each run gets a container of its own, and what an agent must not reach is simply not there.</p>
+  <figure id="fig-sandbox"></figure>
+  <div class="wide"><table>
+    <tr><th>An agent might</th><th>What stops it</th></tr>
+    <tr><td>Read your files or keys</td><td>None of them are in the container. Its environment holds only what the harness puts there</td></tr>
+    <tr><td>Send something out, or fetch something harmful</td><td>There is no network</td></tr>
+    <tr><td>Become an administrator</td><td>It has no special rights, and the kernel refuses to grant any</td></tr>
+    <tr><td>Change the system or the harness</td><td>Everything is read-only, except scratch space in memory</td></tr>
+    <tr><td>Use up the computer</td><td>Limits: 2 GB of memory, 2 processors, 512 processes</td></tr>
+    <tr><td>Leave something running</td><td>When a container's first process ends, the kernel ends all the others, even one that hides</td></tr>
+  </table></div>
+  <h3>Stopping through the wall</h3>
+  <p>The harness can see the first process of each container from outside and ends it directly, so a kill does not wait for Docker. Then it clears away the container. That second step also catches one that Docker was still creating when you pressed stop.</p>
+  <p>The first process holds a line to the harness. If the harness dies, the line goes dead and the container ends itself, even if nobody starts the harness again.</p>
+  <h3>What it does not do</h3>
+  <ul>
+    <li>It is a container and not a virtual machine. It shares the computer's kernel, so a flaw in the kernel could let code out.</li>
+    <li>Docker itself runs as an administrator here. The agents do not.</li>
+    <li>A real model needs to reach its provider, and nothing here can yet. That opening has to be narrow, and comes with the first real agent.</li>
+  </ul>
+  <p class="code">Try it: put <code>(try to escape)</code> in a goal. In the code: <code>internal/sandbox/</code>.</p>
 </section>
 
 <section id="history" data-title="What was added when">
@@ -128,8 +153,9 @@
     <tr><td>5</td><td>Lanes and arrows: who hands what to whom</td></tr>
     <tr><td>6</td><td>Crash recovery, proven with random crashes, and no process left behind</td></tr>
     <tr><td>7 and 8</td><td>These pages</td></tr>
+    <tr><td>9</td><td>The sandbox: every agent in a container of its own</td></tr>
   </table></div>
-  <p><b>Not built yet:</b> a real model, the sandbox, a budget, signed evidence, merging and deploying. The agents are scripted, so their words and results are made up. <code>PLAN.md</code> has the full design.</p>
+  <p><b>Not built yet:</b> a real model, a budget, signed evidence, merging and deploying. The agents are scripted, so their words and results are made up. <code>PLAN.md</code> has the full design.</p>
 </section>
 </main>
 
@@ -232,14 +258,24 @@ sequence("fig-stuck", "Asking is a good result.", ["Agent", "Controller", "You"]
   [0, 1, "I'm stuck, and here is what I need", "The agent cannot finish within the rules, and says so."], [1, 1, "the task waits, the rest carries on", "Only this task stops."], [1, 2, "the question", "It appears at the top of your page."],
   [2, 1, "your answer", "You answer in your own words."], [1, 0, "the task again, with your answer", "The next agent to take it reads your answer in its brief."]]);
 
+figure("fig-sandbox", "What is inside, and what is not.", 880, 340, [
+  svg("rect", {x: 330, y: 20, width: 320, height: 300, rx: 12, fill: "none", stroke: "var(--accent)", "stroke-width": 2, "stroke-dasharray": "7 5"}), svg("text", {x: 490, y: 46, "text-anchor": "middle", fill: "var(--accent)"}, "one container per run"),
+  box("ctl", 20, 70, 170, 66, "Controller"), box("first", 390, 70, 200, 66, "First process", "passes input on"), box("agent", 390, 180, 200, 58, "Agent"), box("scratch", 390, 262, 200, 44, "Scratch space"),
+  box("files", 710, 70, 150, 50, "Your files, keys"), box("net", 710, 145, 150, 50, "The network"), box("sys", 710, 220, 150, 50, "Other programs"),
+  edge("in", "M190 90 H381", [390, 90, "r"], [258, 82, "the brief"]), edge("pass", "M490 136 V171", [490, 180, "d"]), edge("out", "M390 209 H105 V145", [105, 136, "u"], [240, 201, "reports"]), edge("work", "M490 238 V253", [490, 262, "d"]),
+  edge("x", "M590 209 H630", [639, 209, "r"], null, "bad"), group("edge bad", "x", svg("text", {x: 676, y: 217, "text-anchor": "middle", style: "font-size:24px"}, "✗")),
+], [["ctl in first", "The harness starts a container, and hands the brief to its first process."], ["pass agent", "The first process starts the agent and passes the brief on. It stays, holding the line to the harness."], ["work scratch", "The agent can build and test in scratch space, with several languages at hand."],
+  ["agent x files net sys", "Your files, the network and other programs are not blocked by a rule it could argue with. They are not there."], ["out ctl", "Its reports are the only thing that comes out, and the controller checks each one."], ["first", "End the first process, and the kernel ends everything in the container."]]);
+
 figure("fig-crash", "What a restart does.", 880, 150, [
-  box("die", 10, 40, 140, 70, "The harness dies"), box("kids", 192, 40, 140, 70, "The kernel ends\nits agents"), box("up", 374, 40, 140, 70, "It is started\nagain"), box("sweep", 556, 40, 140, 70, "End what those\nagents left"), box("back", 738, 40, 132, 70, "Put their tasks\nback"),
+  box("die", 10, 40, 140, 70, "The harness dies"), box("kids", 192, 40, 140, 70, "Its agents end\nwith it"), box("up", 374, 40, 140, 70, "It is started\nagain"), box("sweep", 556, 40, 140, 70, "End what those\nagents left"), box("back", 738, 40, 132, 70, "Put their tasks\nback"),
   edge("c1", "M150 75 H183", [192, 75, "r"]), edge("c2", "M332 75 H365", [374, 75, "r"]), edge("c3", "M514 75 H547", [556, 75, "r"]), edge("c4", "M696 75 H729", [738, 75, "r"]),
-], [["die", "At any moment, in the middle of anything."], ["c1 kids", "Agents are set up to die with it, so none keeps working unwatched."], ["c2 up", "Nothing was lost: everything accepted is in the database."], ["c3 sweep", "Programs the agents had started may still be there. Their tags give them away."], ["c4 back", "The runs are marked lost and their tasks are ready again. The engine loop carries on."]]);
+], [["die", "At any moment, in the middle of anything."], ["c1 kids", "Agents are set up to die with it, in a sandbox or not, so none keeps working unwatched."], ["c2 up", "Nothing was lost: everything accepted is in the database."], ["c3 sweep", "Programs the agents had started may still be there. Their tags give them away."], ["c4 back", "The runs are marked lost and their tasks are ready again. The engine loop carries on."]]);
 
 const nav = document.querySelector("nav"), title = document.createElement("b"); title.textContent = "How it works"; nav.append(title);
 const links = [...document.querySelectorAll("main > section")].map(s => { const a = document.createElement("a"); a.href = "#" + s.id; a.textContent = s.dataset.title; nav.append(a); return a; });
 if (location.protocol.startsWith("http") && location.pathname === "/how") { const a = document.createElement("a"); a.href = "/"; a.textContent = "← Live page"; a.style.marginTop = "18px"; nav.append(a); }
 const mark = () => { const s = [...document.querySelectorAll("main > section")].findLast(s => s.getBoundingClientRect().top < 160) || document.querySelector("section"); for (const a of links) a.hash === "#" + s.id ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"); };
+if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({behavior: "instant"});    // the pictures moved it
 addEventListener("scroll", mark, {passive: true}); mark();
 </script>

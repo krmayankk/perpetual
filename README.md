@@ -16,7 +16,7 @@ leases, rejections and kills are real.
 
 ## Try it, free
 
-Needs Linux and Go.
+Needs Linux, Go and Docker. The first start builds the sandbox image, which takes a few minutes.
 
 ```bash
 go run ./cmd/perpetual serve      # then open http://127.0.0.1:8421
@@ -32,7 +32,8 @@ verifier rejects one task so you can see it go back.
 | Record | Every event as stored, and the event that caused it |
 | State | The harness's own tables: tasks, leases, runs, inbox |
 
-Click anything for its details. Put `(get stuck)` in a goal to see an agent stop and ask you something.
+Click anything for its details. Put `(get stuck)` in a goal to see an agent stop and ask you something,
+or `(try to escape)` to see one really try to get out of its sandbox.
 
 ## Staying safe
 
@@ -42,7 +43,7 @@ that way, it says it is stuck. The task then waits for your answer, nothing is h
 carries on.
 
 Rules in a prompt only ask. Whether a real model follows them is not tested yet, because none has run. What enforces
-them is outside the agent: a separate verifier and the kill switch today, a sandbox before the first real model.
+them is outside the agent: the sandbox, a separate verifier and the kill switch.
 
 ## Stopping it
 
@@ -88,10 +89,9 @@ random histories, many agents asking at once, agents that ignore signals, a kill
 
 ## Limits
 
-- **Agents are not sandboxed yet.** They are ordinary processes with an empty environment. That is fine for a script
-  and not for a model, so the sandbox arrives with the first real agent.
-- **An agent could dodge a kill by wiping its own environment** and leaving its process group. Its results are still
-  refused. The sandbox closes this.
+- **The sandbox is a container, not a virtual machine.** Each agent has no network, no files or keys of yours, no extra
+  rights and a read-only system. A flaw in the Linux kernel could still let code out. Docker runs as an administrator.
+- **No network means no model yet.** A real agent needs a narrow way to reach its provider, which comes next.
 - **No spending cap in the Go core yet,** because nothing in it can spend.
 - **Crash recovery is tested by killing processes,** not by cutting the power.
 - **An agent that hangs keeps its task** until a time limit of 45 minutes.
