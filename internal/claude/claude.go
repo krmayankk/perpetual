@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
 )
@@ -43,22 +44,58 @@ const plannerShape = `{"type":"object","additionalProperties":false,"required":[
 "checks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","run"],"properties":{"name":{"type":"string"},"run":{"type":"string"}}}},
 "after":{"type":"array","items":{"type":"string"}}}}}}}`
 
+const worker = `You are a worker in a team of agents. You do one task of a larger goal, in the folder you are in, which holds a copy of the project so far.
+
+- Do the task you were given and nothing else. Other workers may be doing the other tasks right now, in copies of their own. Keep your changes small, so that they can be combined with theirs.
+- "Checks" decide whether your work is accepted. They will run on a fresh copy, one by one. Run them yourself first. You cannot change them. If one is wrong or cannot be met honestly, stop and say so.
+- Make the work do what the proof says in general. Never write code that only recognises what the checks try.
+- "Must still pass" are checks of finished work. Do not break them.
+- You are in a sandbox with bash, git, make, gcc, g++, go, node and python3 with pytest. There is no network, so nothing can be installed or downloaded.
+- Leave only what belongs in the project: no build results, notes or scratch files. Everything you leave in the folder is handed over. You do not need to commit.
+
+When it is done, set "outcome" to "done", say in "changed" what the project can do now, in one plain sentence, and in "risk" what you did not check or are unsure about. Leave "text" and "need" empty.
+If you cannot do it within the rules, set "outcome" to "stuck", say what is in the way in "text", and ask your question in "need". Leave the others empty.
+`
+
+const workerShape = `{"type":"object","additionalProperties":false,"required":["outcome","changed","risk","text","need"],"properties":{
+"outcome":{"type":"string","enum":["done","stuck"]},"changed":{"type":"string"},"risk":{"type":"string"},"text":{"type":"string"},"need":{"type":"string"}}}`
+
+// What each role is told, how it must answer, and the tools it has.
+var roles = map[string]struct{ system, shape, tools string }{
+	"planner": {planner, plannerShape, ""},
+	"worker":  {worker, workerShape, "Bash,Read,Write,Edit,Glob,Grep"},
+}
+
+// Login is the environment variable in which Claude Code expects a subscription login.
+const Login = "CLAUDE_CODE_OAUTH_TOKEN"
+
 // Run does one brief.
 func Run(in io.Reader, out io.Writer, model string) error {
 	var b store.Brief
 	if err := json.NewDecoder(in).Decode(&b); err != nil {
 		return err
 	}
-	if b.Role != "planner" {
-		return fmt.Errorf("Claude Code cannot be a %s yet, because work has no files", b.Role)
+	role, ok := roles[b.Role]
+	if !ok {
+		return fmt.Errorf("Claude Code cannot be a %s", b.Role)
+	}
+	var files *project.Copy
+	if b.Role == "worker" {
+		var err error
+		if files, err = project.Unpack("."); err != nil {
+			return err
+		}
 	}
 	enc := json.NewEncoder(out)
-	cmd := exec.Command(Program, "-p", "--output-format", "stream-json", "--verbose", "--model", model,
-		"--system-prompt", planner+"\n"+b.Rules, "--json-schema", plannerShape, "--tools", "", "--strict-mcp-config",
+	say := func(text string) { enc.Encode(store.Report{Type: "progress", Text: text}) }
+	// Its own permission questions are off, because nobody is there to answer. The sandbox is what holds it.
+	cmd := exec.Command(Program, "-p", "--output-format", "stream-json", "--verbose", "--model", model, "--dangerously-skip-permissions",
+		"--system-prompt", role.system+"\n"+b.Rules, "--json-schema", role.shape, "--tools", role.tools, "--strict-mcp-config",
 		"--setting-sources", "", "--disable-slash-commands", "--no-session-persistence")
-	cmd.Env = append(os.Environ(), "ANTHROPIC_BASE_URL="+sandbox.Out,
-		"ANTHROPIC_API_KEY=added-outside-the-sandbox", // it wants one, and the door puts in the real one
-		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=16000")
+	cmd.Env = append(os.Environ(), "ANTHROPIC_BASE_URL="+sandbox.Out, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=32000")
+	if os.Getenv(Login) == "" {
+		cmd.Env = append(cmd.Env, "ANTHROPIC_API_KEY=added-outside-the-sandbox") // it wants one, and the door puts in the real one
+	}
 	cmd.Stdin, cmd.Stderr = strings.NewReader(prompt(b)), os.Stderr
 	stream, err := cmd.StdoutPipe()
 	if err != nil {
@@ -67,26 +104,74 @@ func Run(in io.Reader, out io.Writer, model string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	enc.Encode(store.Report{Type: "progress", Text: "Asking " + model + " for a plan"})
-	r, err := Translate(stream, func(text string) { enc.Encode(store.Report{Type: "progress", Text: text}) })
+	say("Asking " + model)
+	r, err := Translate(stream, say)
 	if exit := cmd.Wait(); err == nil && exit != nil {
 		err = fmt.Errorf("Claude Code failed: %w", exit)
 	}
 	if err != nil {
 		return err
 	}
+	if r.Type == "handoff" {
+		if r.Patch, err = files.Patch(); err != nil {
+			return err
+		}
+	}
 	return enc.Encode(r)
 }
 
 func prompt(b store.Brief) string {
 	p := "The goal, in the owner's words:\n\n" + b.Goal + "\n"
+	if b.Role == "worker" {
+		p += "\nYour task: " + b.Task + "\n\nIt is done when: " + b.Proof + "\n" + commands("Checks", b.Checks) + commands("Must still pass", b.Keep)
+	}
+	if b.Finding != "" {
+		p += "\nThis was tried before and sent back. Start by finding out why:\n\n" + b.Finding + "\n"
+	}
 	for _, n := range b.Notes {
 		p += "\nA note from the owner: " + n + "\n"
 	}
 	return p
 }
 
-// Translate reads what Claude Code prints, passes on what it says, and returns its result.
+func commands(title string, list []store.Command) string {
+	if len(list) == 0 {
+		return ""
+	}
+	p := "\n" + title + ":\n"
+	for _, c := range list {
+		p += "\n# " + c.Name + "\n" + c.Run + "\n"
+	}
+	return p
+}
+
+// doing says in plain words what a tool call does.
+func doing(tool string, input map[string]any) string {
+	text := func(k string) string { s, _ := input[k].(string); return s }
+	switch tool {
+	case "Bash":
+		return "Running: " + short(text("command"))
+	case "Write":
+		return "Writing " + text("file_path")
+	case "Edit":
+		return "Changing " + text("file_path")
+	case "Read":
+		return "Reading " + text("file_path")
+	case "Glob", "Grep":
+		return "Looking for " + short(text("pattern"))
+	}
+	return ""
+}
+
+func short(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 300 {
+		s = string(r[:300]) + "…"
+	}
+	return s
+}
+
+// Translate reads what Claude Code prints, passes on what it says and does, and returns its result.
 func Translate(stream io.Reader, say func(string)) (store.Report, error) {
 	lines := bufio.NewReader(stream)
 	for {
@@ -94,21 +179,27 @@ func Translate(stream io.Reader, say func(string)) (store.Report, error) {
 		var e struct {
 			Type, Subtype, Result string
 			IsError               bool `json:"is_error"`
-			Message               struct {
-				Content json.RawMessage
-			}
-			Output *struct {
-				Outcome, Text, Need string
-				Tasks               []store.Draft
+			Errors                []string
+			Message               struct{ Content json.RawMessage }
+			Output                *struct {
+				Outcome, Text, Need, Changed, Risk string
+				Tasks                              []store.Draft
 			} `json:"structured_output"`
 		}
 		if json.Unmarshal(line, &e) == nil {
 			switch e.Type {
 			case "assistant":
-				var blocks []struct{ Type, Text string }
+				var blocks []struct {
+					Type, Text, Thinking, Name string
+					Input                      map[string]any
+				}
 				json.Unmarshal(e.Message.Content, &blocks)
 				for _, b := range blocks {
-					if text := strings.TrimSpace(b.Text); b.Type == "text" && text != "" {
+					text := strings.TrimSpace(b.Text + b.Thinking)
+					if b.Type == "tool_use" {
+						text = doing(b.Name, b.Input)
+					}
+					if text != "" {
 						say(text)
 					}
 				}
@@ -116,11 +207,13 @@ func Translate(stream io.Reader, say func(string)) (store.Report, error) {
 				io.Copy(io.Discard, lines)
 				switch o := e.Output; {
 				case e.IsError || e.Subtype != "success":
-					return store.Report{}, fmt.Errorf("Claude Code gave up (%s): %s", e.Subtype, e.Result)
+					return store.Report{}, fmt.Errorf("Claude Code gave up (%s): %s%s", e.Subtype, e.Result, strings.Join(e.Errors, "; "))
 				case o == nil:
-					return store.Report{}, errors.New("Claude Code answered without a plan")
+					return store.Report{}, errors.New("Claude Code ended without an answer")
 				case o.Outcome == "stuck":
 					return store.Report{Type: "stuck", Text: o.Text, Need: o.Need}, nil
+				case o.Outcome == "done":
+					return store.Report{Type: "handoff", Changed: o.Changed, Risk: o.Risk}, nil
 				default:
 					return store.Report{Type: "plan", Text: o.Text, Tasks: o.Tasks}, nil
 				}

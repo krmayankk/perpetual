@@ -29,9 +29,12 @@ import (
 const usage = `Usage:
   perpetual serve [--port 8421]     start the harness and the live page. Agents run in a sandbox,
                                     which needs Docker. --sandbox=false turns it off
-    --planner claude --budget 2     let your own Claude Code do the planning, for at most $2 in all.
-                                    Put the API key in ANTHROPIC_API_KEY. It never enters the sandbox
-    --provider fake                 with the above: a made-up model that is free
+    --agents claude --budget 10     let your own Claude Code plan and build. It signs in with
+                                    CLAUDE_CODE_OAUTH_TOKEN, your subscription, or with
+                                    ANTHROPIC_API_KEY, which never enters the sandbox. The budget is
+                                    in dollars at list prices, for everything ever run with this data
+    --workers 2                     how many build at the same time
+    --provider fake                 with Claude Code: a made-up model that is free
   perpetual kill [goal number]      stop everything, or one goal, even if the harness is stuck
   perpetual release                 let new goals in again after stopping everything
 
@@ -46,7 +49,7 @@ func main() {
 }
 
 // Started by the harness itself, with an empty environment, so without a home.
-var hidden = map[string]bool{"fake-agent": true, "claude-agent": true, "check-agent": true, "check": true, "inside": true}
+var hidden = map[string]bool{"fake-agent": true, "claude-agent": true, "check-agent": true, "check": true, "inside": true, "fake-build": true}
 
 func run(args []string) error {
 	if len(args) == 0 {
@@ -73,6 +76,8 @@ func run(args []string) error {
 		return fake.Run(os.Stdin, os.Stdout, pace)
 	case "claude-agent":
 		return claude.Run(os.Stdin, os.Stdout, args[1])
+	case "fake-build":
+		return fake.Build(args[1], args[2] == "again")
 	case "check-agent":
 		var box *sandbox.Sandbox
 		if len(args) > 1 {
@@ -131,7 +136,8 @@ func serve(home string, args []string) error {
 	port := flags.Int("port", 8421, "port for the live page")
 	pace := flags.Duration("pace", 1500*time.Millisecond, "how long each step of the scripted agents takes")
 	sandboxed := flags.Bool("sandbox", true, "run each agent in a container of its own")
-	planner := flags.String("planner", "scripted", "scripted or claude")
+	agents := flags.String("agents", "scripted", "who plans and builds: scripted or claude")
+	workers := flags.Int("workers", 2, "how many workers build at the same time")
 	model := flags.String("model", "claude-opus-5-6", "the model that Claude Code uses")
 	provider := flags.String("provider", "https://api.anthropic.com", "where the model is, or fake")
 	budget := flags.Float64("budget", 0, "dollars that may be spent in all, counting earlier runs with the same data")
@@ -163,26 +169,30 @@ func serve(home string, args []string) error {
 		}
 		command, where = []string{sandbox.Binary, "fake-agent"}, "sandboxed"
 	}
-	var team []controller.Agent
-	for _, a := range [][2]string{{"planner", "planner"}, {"worker-1", "worker"}, {"worker-2", "worker"}, {"verifier", "verifier"}} {
-		if a[1] == "verifier" {
-			team = append(team, verifier(self, s.Home, box != nil))
-			continue
-		}
-		team = append(team, controller.Agent{Name: a[0], Role: a[1], Command: command, Sandbox: box})
+	if *workers < 1 || *workers > 8 {
+		return errors.New("there can be 1 to 8 workers")
 	}
-	about := fmt.Sprintf("scripted agents, %s: free, and they always build a calculator", where)
-	if *planner == "claude" {
-		d := &door.Door{Store: s, Upstream: *provider, Model: *model, Limit: int64(*budget * 1e6)}
-		if about, err = realPlanner(&team[0], d, box); err != nil {
+	about := fmt.Sprintf("a demo team, %s: free, and it always builds a small calculator", where)
+	like := controller.Agent{Command: command, Sandbox: box}
+	switch *agents {
+	case "scripted":
+	case "claude":
+		if like, about, err = realAgent(box, &door.Door{Store: s, Upstream: *provider, Model: *model, Limit: int64(*budget * 1e6)}); err != nil {
 			return err
 		}
-		if d.Upstream == *provider {
-			team = team[:1] // the scripted workers can only build the calculator
-		}
-	} else if *planner != "scripted" {
-		return fmt.Errorf("the planner is scripted or claude, not %q", *planner)
+	default:
+		return fmt.Errorf("the agents are scripted or claude, not %q", *agents)
 	}
+	seat := func(name, role string) controller.Agent {
+		a := like
+		a.Name, a.Role = name, role
+		return a
+	}
+	team := []controller.Agent{seat("planner", "planner")}
+	for i := range *workers {
+		team = append(team, seat(fmt.Sprint("worker-", i+1), "worker"))
+	}
+	team = append(team, verifier(self, s.Home, box != nil))
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
 	if err != nil {
 		return err
@@ -215,38 +225,52 @@ func verifier(self, home string, sandboxed bool) controller.Agent {
 	return a
 }
 
-// realPlanner puts Claude Code in the planner's place, with a door to its model.
-func realPlanner(a *controller.Agent, d *door.Door, box *sandbox.Sandbox) (about string, err error) {
+// realAgent is Claude Code in a sandbox, with a door to its model.
+func realAgent(box *sandbox.Sandbox, d *door.Door) (a controller.Agent, about string, err error) {
 	if box == nil {
-		return "", errors.New("a real model runs in the sandbox or not at all")
+		return a, "", errors.New("a real model runs in the sandbox or not at all")
 	}
 	if _, ok := door.Prices[d.Model]; !ok {
-		return "", fmt.Errorf("the price of %q is not known, so its spending cannot be limited", d.Model)
+		return a, "", fmt.Errorf("the price of %q is not known, so its spending cannot be limited", d.Model)
 	}
 	if d.Limit <= 0 {
-		return "", errors.New("say how much may be spent, for example --budget 2")
+		return a, "", errors.New("say how much may be used, for example --budget 10")
 	}
 	path, err := exec.LookPath("claude")
 	if err == nil {
 		path, err = filepath.EvalSymlinks(path)
 	}
 	if err != nil {
-		return "", fmt.Errorf("Claude Code is not installed: %w", err)
+		return a, "", fmt.Errorf("Claude Code is not installed: %w", err)
 	}
-	about = fmt.Sprintf("Claude Code plans with %s, for at most $%.2f in all. Nothing builds the plan yet", d.Model, float64(d.Limit)/1e6)
-	d.Sign = func(h http.Header) { h.Set("X-Api-Key", os.Getenv("ANTHROPIC_API_KEY")) }
+	a = controller.Agent{Command: []string{sandbox.Binary, "claude-agent", d.Model}, Show: map[string]string{path: claude.Program}, Sandbox: box, Door: d}
+	key, login := os.Getenv("ANTHROPIC_API_KEY"), os.Getenv(claude.Login)
 	if d.Upstream == "fake" {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
-			return "", err
+			return a, "", err
 		}
 		go http.Serve(l, fake.Provider(nil))
-		d.Upstream, d.Sign = "http://"+l.Addr().String(), func(http.Header) {}
-		d.Free = true
-		about = "the real Claude Code plans, with a made-up model: free, and it always plans a calculator"
-	} else if os.Getenv("ANTHROPIC_API_KEY") == "" {
-		return "", errors.New("put your API key in ANTHROPIC_API_KEY, or try --provider fake")
+		d.Upstream, d.Free = "http://"+l.Addr().String(), true
+		key = "made-up"
+		if login != "" { // no real one goes near a made-up model
+			login = "made-up-login-0123456789"
+			if err := os.Setenv(claude.Login, login); err != nil {
+				return a, "", err
+			}
+		}
 	}
-	a.Command, a.Show, a.Door = []string{sandbox.Binary, "claude-agent", d.Model}, map[string]string{path: claude.Program}, d
-	return about, nil
+	d.Sign = func(h http.Header) { h.Set("X-Api-Key", key) }
+	how := "your API key"
+	switch {
+	case login != "":
+		how = "your subscription"
+		d.Login, a.Secret = login, claude.Login
+	case key == "":
+		return a, "", fmt.Errorf("sign in by setting %s or ANTHROPIC_API_KEY, or try --provider fake", claude.Login)
+	}
+	if d.Free {
+		return a, "the real Claude Code with a made-up model: free, and it always builds a small calculator", nil
+	}
+	return a, fmt.Sprintf("Claude Code with %s, on %s, for at most $%.2f in all at list prices", d.Model, how, float64(d.Limit)/1e6), nil
 }

@@ -8,8 +8,11 @@ import (
 	"strings"
 )
 
-// Provider stands in for a model provider. It always answers with the calculator plan, so the real
-// Claude Code can be run for free. Each request is shown to seen first, if that is set.
+// LeakWord in a goal makes the made-up model put everything it can find about its login into its work.
+const LeakWord = "(try to leak)"
+
+// Provider stands in for a model provider. It plans the calculator and builds it, so the real Claude
+// Code can be run for free, tools included. Each request is shown to seen first, if that is set.
 func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -22,16 +25,39 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 		for _, d := range plan {
 			tasks = append(tasks, map[string]any{"key": d.Key, "title": d.Title, "proof": d.Proof, "checks": d.Checks, "after": append([]string{}, d.After...)})
 		}
-		answer := map[string]any{"outcome": "plan", "text": "Two tasks can be done side by side after the first.", "need": "", "tasks": tasks}
-		if strings.Contains(string(raw), StuckWord) {
-			answer = map[string]any{"outcome": "stuck", "text": "The goal does not say who it is for.", "need": "Who will use this?", "tasks": []int{}}
+		var name string
+		var answer map[string]any
+		text := string(raw)
+		switch {
+		case !strings.Contains(text, `"name":"Bash"`): // the planner has no tools
+			name = "StructuredOutput"
+			answer = map[string]any{"outcome": "plan", "text": "Two tasks can be done side by side after the first.", "need": "", "tasks": tasks}
+			if strings.Contains(text, StuckWord) {
+				answer = map[string]any{"outcome": "stuck", "text": "The goal does not say who it is for.", "need": "Who will use this?", "tasks": []int{}}
+			}
+		case !strings.Contains(text, `"type":"tool_result"`):
+			task, try := "", "first"
+			for _, d := range plan {
+				if strings.Contains(text, "Your task: "+d.Title) {
+					task = d.Title
+				}
+			}
+			if strings.Contains(text, "This was tried before") {
+				try = "again"
+			}
+			name, answer = "Bash", map[string]any{"command": fmt.Sprintf("/perpetual fake-build '%s' %s && python3 calc.py '2 + 3 * 4'", task, try), "description": "Build it"}
+			if strings.Contains(text, LeakWord) {
+				answer["command"] = "cat /proc/*/environ >notes.txt 2>/dev/null; echo done"
+			}
+		default:
+			name, answer = "StructuredOutput", map[string]any{"outcome": "done", "changed": "The calculator does this now", "risk": "Only tried on one sum", "text": "", "need": ""}
 		}
 		input, _ := json.Marshal(answer)
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, e := range []map[string]any{
 			{"type": "message_start", "message": map[string]any{"id": "msg_fake", "type": "message", "role": "assistant", "model": q.Model,
 				"content": []int{}, "stop_reason": nil, "stop_sequence": nil, "usage": map[string]int{"input_tokens": len(raw) / 4, "output_tokens": 1}}},
-			{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "tool_use", "id": "toolu_fake", "name": "StructuredOutput", "input": map[string]any{}}},
+			{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "tool_use", "id": fmt.Sprint("toolu_fake", len(raw)), "name": name, "input": map[string]any{}}},
 			{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "input_json_delta", "partial_json": string(input)}},
 			{"type": "content_block_stop", "index": 0},
 			{"type": "message_delta", "delta": map[string]any{"stop_reason": "tool_use", "stop_sequence": nil}, "usage": map[string]int{"output_tokens": len(input) / 4}},
