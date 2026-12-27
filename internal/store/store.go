@@ -1,0 +1,564 @@
+// Package store holds the harness's state and its history.
+//
+// Every exported method is one SQLite transaction that changes state and records the event
+// explaining the change, or does neither. spec/Lease.tla models the lease rules.
+package store
+
+import (
+	"crypto/rand"
+	"database/sql"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite" // pure Go, so the harness stays one static binary
+)
+
+//go:embed schema.sql
+var schema string
+
+const (
+	maxStrikes = 3  // then the task waits for a person
+	maxTasks   = 50 // in one plan
+)
+
+var (
+	ErrHalted  = errors.New("the kill switch is on")
+	ErrStale   = errors.New("this run no longer holds its task")
+	ErrInvalid = errors.New("not acceptable")
+	ErrGone    = errors.New("no such open goal or run")
+)
+
+// Event is one line of history.
+type Event struct {
+	Seq       int64           `json:"seq"`
+	ID        string          `json:"id"`
+	Type      string          `json:"type"`
+	At        string          `json:"at"`
+	Actor     string          `json:"actor"`
+	Recipient string          `json:"to"`
+	Goal      int64           `json:"goal,omitempty"`
+	Task      int64           `json:"task,omitempty"`
+	Run       int64           `json:"run,omitempty"`
+	Cause     string          `json:"cause,omitempty"`
+	Body      json.RawMessage `json:"body"`
+}
+
+type Store struct{ db *sql.DB }
+
+func Open(home string) (*Store, error) {
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, err
+	}
+	dsn := "file:" + filepath.Join(home, "perpetual.db") +
+		"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)" +
+		"&_pragma=foreign_keys(1)&_txlock=immediate"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+// tx carries the first error, so a sequence of steps can be written without checking each one.
+type tx struct {
+	*sql.Tx
+	err error
+}
+
+func (s *Store) write(fn func(t *tx) error) error {
+	raw, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer raw.Rollback() // does nothing after a commit
+	t := &tx{Tx: raw}
+	if err := fn(t); err != nil {
+		return err
+	}
+	if t.err != nil {
+		return t.err
+	}
+	return raw.Commit()
+}
+
+func (t *tx) do(query string, args ...any) {
+	if t.err == nil {
+		_, t.err = t.Exec(query, args...)
+	}
+}
+
+// get scans one row. It reports false if there is none.
+func (t *tx) get(query string, args []any, into ...any) bool {
+	if t.err != nil {
+		return false
+	}
+	err := t.QueryRow(query, args...).Scan(into...)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		t.err = err
+	}
+	return err == nil
+}
+
+func (t *tx) list(query string, args ...any) (ids []int64) {
+	if t.err != nil {
+		return nil
+	}
+	rows, err := t.Query(query, args...)
+	if err != nil {
+		t.err = err
+		return nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.err = err
+			return nil
+		}
+		ids = append(ids, id)
+	}
+	t.err = rows.Err()
+	return ids
+}
+
+type body map[string]any
+
+func null(id int64) any {
+	if id == 0 {
+		return nil
+	}
+	return id
+}
+
+func (t *tx) emit(e Event, b body) string {
+	raw := make([]byte, 8)
+	rand.Read(raw)
+	e.ID = "e_" + hex.EncodeToString(raw)
+	text, err := json.Marshal(b)
+	if err != nil && t.err == nil {
+		t.err = err
+	}
+	var cause any
+	if e.Cause != "" {
+		cause = e.Cause
+	}
+	t.do(`INSERT INTO event (id, type, at, actor, recipient, goal, task, run, cause, body)
+	      VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		e.ID, e.Type, time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), e.Actor, e.Recipient,
+		null(e.Goal), null(e.Task), null(e.Run), cause, string(text))
+	return e.ID
+}
+
+// --- what people ask for --------------------------------------------------------------
+
+// Request identifies something asked from outside, so that asking twice counts once.
+type Request struct{ Source, ID string }
+
+// once runs fn unless this request was already handled. fn returns the event it recorded.
+func (s *Store) once(r Request, fn func(t *tx) (string, error)) error {
+	return s.write(func(t *tx) error {
+		var seen string
+		if t.get(`SELECT event FROM inbox WHERE source = ? AND external_id = ?`, []any{r.Source, r.ID}, &seen) {
+			return nil
+		}
+		event, err := fn(t)
+		if err != nil {
+			return err
+		}
+		t.do(`INSERT INTO inbox VALUES (?,?,?)`, r.Source, r.ID, event)
+		return nil
+	})
+}
+
+func (t *tx) halted() (on bool) {
+	t.get(`SELECT halted FROM switch`, nil, &on)
+	return on
+}
+
+// AddGoal accepts a goal and its first task: working out a plan.
+func (s *Store) AddGoal(r Request, text string) error {
+	return s.once(r, func(t *tx) (string, error) {
+		if t.halted() {
+			return "", ErrHalted
+		}
+		if text == "" {
+			return "", fmt.Errorf("%w: a goal needs some text", ErrInvalid)
+		}
+		var goal int64
+		t.get(`INSERT INTO goal (text) VALUES (?) RETURNING id`, []any{text}, &goal)
+		event := t.emit(Event{Type: "goal.added", Actor: "human", Recipient: "controller", Goal: goal}, body{"text": text})
+		t.addTask(goal, "plan", "Plan the work", "Every task has one outcome and a way to prove it", event, nil)
+		return event, nil
+	})
+}
+
+// AddNote passes guidance to every agent that starts work on the goal from now on.
+func (s *Store) AddNote(r Request, goal int64, text string) error {
+	return s.once(r, func(t *tx) (string, error) {
+		var state string
+		if !t.get(`SELECT state FROM goal WHERE id = ?`, []any{goal}, &state) || state != "active" {
+			return "", ErrGone
+		}
+		if text == "" {
+			return "", fmt.Errorf("%w: the note is empty", ErrInvalid)
+		}
+		return t.emit(Event{Type: "note", Actor: "human", Recipient: "controller", Goal: goal}, body{"text": text}), nil
+	})
+}
+
+// Kill stops one goal, or everything if goal is 0. When it returns, nothing in scope can start
+// or have a result accepted. The caller must then end the processes.
+func (s *Store) Kill(r Request, goal int64) error {
+	return s.once(r, func(t *tx) (string, error) {
+		event := t.emit(Event{Type: "kill", Actor: "human", Recipient: "controller", Goal: goal}, body{})
+		if goal == 0 {
+			t.do(`UPDATE switch SET halted = 1`)
+		}
+		goals := t.list(`SELECT id FROM goal WHERE state = 'active' AND (? = 0 OR id = ?)`, goal, goal)
+		if goal != 0 && len(goals) == 0 {
+			return "", ErrGone
+		}
+		for _, g := range goals {
+			for _, run := range t.list(`SELECT r.id FROM run r JOIN task t ON t.id = r.task
+			                            WHERE t.goal = ? AND r.state = 'running'`, g) {
+				t.endRun(run, "cancelled", "stopped by you", event)
+			}
+			t.do(`UPDATE lease SET run = NULL, fence = fence + 1
+			      WHERE run IS NOT NULL AND task IN (SELECT id FROM task WHERE goal = ?)`, g)
+			t.do(`UPDATE task SET state = 'abandoned', cause = ?
+			      WHERE goal = ? AND state NOT IN ('verified', 'abandoned')`, event, g)
+			t.do(`UPDATE goal SET state = 'stopped' WHERE id = ?`, g)
+			t.emit(Event{Type: "goal.stopped", Actor: "controller", Recipient: "human", Goal: g, Cause: event}, body{})
+		}
+		return event, nil
+	})
+}
+
+// Release lets new goals in again. Whatever was stopped stays stopped.
+func (s *Store) Release(r Request) error {
+	return s.once(r, func(t *tx) (string, error) {
+		t.do(`UPDATE switch SET halted = 0`)
+		return t.emit(Event{Type: "release", Actor: "human", Recipient: "controller"}, body{}), nil
+	})
+}
+
+// --- handing out work ------------------------------------------------------------------
+
+// Brief is everything an agent is told. An agent has no other way to learn about the project.
+type Brief struct {
+	Role    string   `json:"role"`
+	Goal    string   `json:"goal"`
+	Task    string   `json:"task"`
+	Proof   string   `json:"proof"`
+	Attempt int64    `json:"attempt"`
+	Finding string   `json:"finding,omitempty"` // why the last attempt was rejected
+	Notes   []string `json:"notes,omitempty"`   // guidance from the owner
+}
+
+// Grant is a run that has been given a task.
+type Grant struct {
+	Run, Task, Fence int64
+	Brief            Brief
+}
+
+// What each role picks up, and the state that shows it has. A task is ready when all it builds
+// on is verified.
+var roles = map[string]struct{ from, to, kind string }{
+	"planner":  {"ready", "leased", "plan"},
+	"worker":   {"ready", "leased", "work"},
+	"verifier": {"submitted", "verifying", "work"},
+}
+
+// Next gives the agent a task to do, or nil if there is none for its role. Goals take turns.
+func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err error) {
+	want, ok := roles[role]
+	if !ok {
+		return nil, fmt.Errorf("%w: unknown role %q", ErrInvalid, role)
+	}
+	err = s.write(func(t *tx) error {
+		if t.halted() {
+			return nil
+		}
+		var g Grant
+		var goal, strikes int64
+		var cause string
+		if !t.get(`SELECT t.id, t.goal, g.text, t.title, t.proof, t.finding, t.strikes, t.cause
+		           FROM task t JOIN goal g ON g.id = t.goal
+		           WHERE g.state = 'active' AND t.kind = ? AND t.state = ?
+		             AND NOT EXISTS (SELECT 1 FROM task_after a JOIN task b ON b.id = a.after
+		                             WHERE a.task = t.id AND b.state <> 'verified')
+		           ORDER BY (SELECT count(*) FROM run r JOIN task o ON o.id = r.task
+		                     WHERE o.goal = t.goal AND r.state = 'running'), t.id
+		           LIMIT 1`, []any{want.kind, want.from},
+			&g.Task, &goal, &g.Brief.Goal, &g.Brief.Task, &g.Brief.Proof, &g.Brief.Finding, &strikes, &cause) {
+			return nil
+		}
+		g.Brief.Role, g.Brief.Attempt = role, strikes+1
+		if role == "verifier" {
+			g.Brief.Finding = "" // judge the work, not its history
+		}
+		for _, id := range t.list(`SELECT seq FROM event WHERE type = 'note' AND goal = ? ORDER BY seq`, goal) {
+			var note string
+			t.get(`SELECT json_extract(body, '$.text') FROM event WHERE seq = ?`, []any{id}, &note)
+			g.Brief.Notes = append(g.Brief.Notes, note)
+		}
+		t.get(`INSERT INTO lease VALUES (?, NULL, 1, 0)
+		       ON CONFLICT (task) DO UPDATE SET fence = fence + 1 RETURNING fence`, []any{g.Task}, &g.Fence)
+		t.get(`SELECT coalesce(max(id), 0) + 1 FROM run`, nil, &g.Run)
+		event := t.emit(Event{Type: "run.started", Actor: "controller", Recipient: agent,
+			Goal: goal, Task: g.Task, Run: g.Run, Cause: cause}, body{"brief": g.Brief, "fence": g.Fence})
+		t.do(`INSERT INTO run (id, task, agent, role, fence, started) VALUES (?,?,?,?,?,?)`,
+			g.Run, g.Task, agent, role, g.Fence, event)
+		t.do(`UPDATE lease SET run = ?, expires = ? WHERE task = ?`, g.Run, time.Now().Add(ttl).UnixMilli(), g.Task)
+		t.do(`UPDATE task SET state = ?, cause = ? WHERE id = ?`, want.to, event, g.Task)
+		grant = &g
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return grant, nil
+}
+
+// Attach records which process a run is. If the run was stopped meanwhile it returns ErrStale,
+// and the process must not be told to begin.
+func (s *Store) Attach(g *Grant, pid int, born int64) error {
+	return s.write(func(t *tx) error {
+		if _, err := t.held(g.Run, g.Fence); err != nil {
+			return err
+		}
+		t.do(`UPDATE run SET pid = ?, born = ? WHERE id = ?`, pid, born, g.Run)
+		return nil
+	})
+}
+
+// Renew keeps a live run's lease. ErrStale means the run has lost its task and must end.
+func (s *Store) Renew(run, fence int64, ttl time.Duration) error {
+	return s.write(func(t *tx) error {
+		h, err := t.held(run, fence)
+		if err != nil {
+			return err
+		}
+		t.do(`UPDATE lease SET expires = ? WHERE task = ?`, time.Now().Add(ttl).UnixMilli(), h.task)
+		return nil
+	})
+}
+
+type holding struct {
+	goal, task           int64
+	agent, role, started string
+}
+
+// held proves that the run still holds its task. Every write on behalf of a run starts here.
+func (t *tx) held(run, fence int64) (h holding, err error) {
+	if !t.get(`SELECT t.goal, t.id, r.agent, r.role, r.started
+	           FROM run r JOIN lease l ON l.run = r.id AND l.fence = r.fence JOIN task t ON t.id = r.task
+	           WHERE r.id = ? AND r.fence = ? AND r.state = 'running' AND l.expires > ?`,
+		[]any{run, fence, time.Now().UnixMilli()}, &h.goal, &h.task, &h.agent, &h.role, &h.started) {
+		if t.err != nil {
+			return h, t.err
+		}
+		return h, ErrStale
+	}
+	return h, nil
+}
+
+// --- what agents report ------------------------------------------------------------------
+
+// Report is one message from an agent. It is untrusted: the role decides what it may contain.
+type Report struct {
+	Type    string  `json:"type"` // progress | plan | handoff | verdict
+	Text    string  `json:"text,omitempty"`
+	Tasks   []Draft `json:"tasks,omitempty"`   // plan
+	Changed string  `json:"changed,omitempty"` // handoff
+	Risk    string  `json:"risk,omitempty"`    // handoff
+	Pass    bool    `json:"pass,omitempty"`    // verdict
+	Checks  []Check `json:"checks,omitempty"`  // verdict
+}
+
+type Draft struct {
+	Key   string   `json:"key"`
+	Title string   `json:"title"`
+	Proof string   `json:"proof"`
+	After []string `json:"after,omitempty"` // keys of tasks listed earlier
+}
+
+type Check struct {
+	Name   string `json:"name"`
+	OK     bool   `json:"ok"`
+	Output string `json:"output"`
+}
+
+// Accept applies a report. done is true if it was the run's result, which ends the run.
+func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
+	err = s.write(func(t *tx) error {
+		h, err := t.held(run, fence)
+		if err != nil {
+			return err
+		}
+		e := Event{Type: r.Type, Actor: h.agent, Recipient: "controller", Goal: h.goal, Task: h.task, Run: run, Cause: h.started}
+		switch {
+		case r.Type == "progress":
+			t.emit(e, body{"text": r.Text})
+			return nil
+		case r.Type == "plan" && h.role == "planner":
+			err = t.plan(e, h, r)
+		case r.Type == "handoff" && h.role == "worker":
+			event := t.emit(e, body{"text": r.Text, "changed": r.Changed, "risk": r.Risk})
+			t.settle(h.task, "submitted", event)
+			t.endRun(run, "succeeded", "", event)
+		case r.Type == "verdict" && h.role == "verifier":
+			err = t.verdict(e, h, r)
+		default:
+			err = fmt.Errorf("%w: a %s cannot send %q", ErrInvalid, h.role, r.Type)
+		}
+		done = err == nil
+		return err
+	})
+	return done && err == nil, err
+}
+
+func (t *tx) plan(e Event, h holding, r Report) error {
+	if len(r.Tasks) == 0 || len(r.Tasks) > maxTasks {
+		return fmt.Errorf("%w: a plan needs 1 to %d tasks", ErrInvalid, maxTasks)
+	}
+	ids := map[string]int64{}
+	event := t.emit(e, body{"text": r.Text, "tasks": r.Tasks})
+	for _, d := range r.Tasks {
+		if d.Key == "" || d.Title == "" || d.Proof == "" || ids[d.Key] != 0 {
+			return fmt.Errorf("%w: every task needs its own key, a title and a proof", ErrInvalid)
+		}
+		after := []int64{}
+		for _, key := range d.After {
+			if ids[key] == 0 { // only earlier tasks, so there can be no loops
+				return fmt.Errorf("%w: %q must come after a task listed before it, not %q", ErrInvalid, d.Key, key)
+			}
+			after = append(after, ids[key])
+		}
+		ids[d.Key] = t.addTask(h.goal, "work", d.Title, d.Proof, event, after)
+	}
+	t.settle(h.task, "verified", event)
+	t.endRun(e.Run, "succeeded", "", event)
+	return t.err
+}
+
+func (t *tx) addTask(goal int64, kind, title, proof, cause string, after []int64) (id int64) {
+	t.get(`INSERT INTO task (goal, kind, title, proof, cause) VALUES (?, ?, ?, ?, ?) RETURNING id`,
+		[]any{goal, kind, title, proof, cause}, &id)
+	for _, a := range after {
+		t.do(`INSERT OR IGNORE INTO task_after VALUES (?, ?)`, id, a)
+	}
+	t.emit(Event{Type: "task.added", Actor: "controller", Recipient: "human", Goal: goal, Task: id, Cause: cause},
+		body{"kind": kind, "title": title, "proof": proof, "after": after})
+	return id
+}
+
+func (t *tx) verdict(e Event, h holding, r Report) error {
+	if len(r.Checks) == 0 {
+		return fmt.Errorf("%w: a verdict needs at least one check", ErrInvalid)
+	}
+	finding, pass := "", true
+	for _, c := range r.Checks {
+		if !c.OK {
+			pass = false
+			finding += c.Name + ": " + c.Output + "\n"
+		}
+	}
+	if pass != r.Pass {
+		return fmt.Errorf("%w: the verdict does not match its checks", ErrInvalid)
+	}
+	event := t.emit(e, body{"text": r.Text, "pass": pass, "checks": r.Checks})
+	t.endRun(e.Run, "succeeded", "", event)
+	if !pass {
+		t.do(`UPDATE task SET finding = ? WHERE id = ?`, finding, h.task)
+		t.strike(h.goal, h.task, "ready", event, finding)
+		return nil
+	}
+	t.settle(h.task, "verified", event)
+	t.emit(Event{Type: "task.verified", Actor: "controller", Recipient: "human", Goal: h.goal, Task: h.task, Cause: event}, body{})
+	var left int64
+	t.get(`SELECT count(*) FROM task WHERE goal = ? AND state <> 'verified'`, []any{h.goal}, &left)
+	if left == 0 && t.err == nil {
+		t.do(`UPDATE goal SET state = 'achieved' WHERE id = ?`, h.goal)
+		t.emit(Event{Type: "goal.achieved", Actor: "controller", Recipient: "human", Goal: h.goal, Cause: event}, body{})
+	}
+	return nil
+}
+
+// settle moves a task on and frees its lease. The fence stays, so the old holder is locked out.
+func (t *tx) settle(task int64, state, cause string) {
+	t.do(`UPDATE task SET state = ?, cause = ? WHERE id = ?`, state, cause, task)
+	t.do(`UPDATE lease SET run = NULL WHERE task = ?`, task)
+}
+
+func (t *tx) endRun(run int64, state, why, cause string) {
+	t.do(`UPDATE run SET state = ? WHERE id = ?`, state, run)
+	var agent string
+	var goal, task int64
+	t.get(`SELECT r.agent, t.goal, t.id FROM run r JOIN task t ON t.id = r.task WHERE r.id = ?`, []any{run}, &agent, &goal, &task)
+	t.emit(Event{Type: "run.ended", Actor: "controller", Recipient: agent, Goal: goal, Task: task, Run: run, Cause: cause},
+		body{"state": state, "why": why})
+}
+
+// strike sends a task back after a failure, or to a person after too many.
+func (t *tx) strike(goal, task int64, back, cause, why string) {
+	var strikes int64
+	t.get(`UPDATE task SET strikes = strikes + 1 WHERE id = ? RETURNING strikes`, []any{task}, &strikes)
+	kind, to := "task.returned", "controller"
+	if strikes >= maxStrikes {
+		back, kind, to = "blocked", "task.blocked", "human"
+	}
+	event := t.emit(Event{Type: kind, Actor: "controller", Recipient: to, Goal: goal, Task: task, Cause: cause},
+		body{"why": why, "strikes": strikes, "state": back})
+	t.settle(task, back, event)
+}
+
+// Fail ends a run that gave no usable result. Lost runs were cut off by us, so they do not count
+// against the task.
+func (s *Store) Fail(run int64, state, why string) error {
+	return s.write(func(t *tx) error {
+		var goal, task int64
+		var role, started string
+		if !t.get(`SELECT t.goal, t.id, r.role, r.started FROM run r JOIN task t ON t.id = r.task
+		           WHERE r.id = ? AND r.state = 'running'`, []any{run}, &goal, &task, &role, &started) {
+			return ErrGone
+		}
+		t.endRun(run, state, why, started)
+		back := roles[role].from
+		if state == "failed" {
+			t.strike(goal, task, back, started, why)
+			return nil
+		}
+		event := t.emit(Event{Type: "task.returned", Actor: "controller", Recipient: "controller", Goal: goal, Task: task,
+			Cause: started}, body{"why": why, "state": back})
+		t.settle(task, back, event)
+		return nil
+	})
+}
+
+// Refused notes that a run tried to report after losing its task. Nothing else changes.
+func (s *Store) Refused(run int64, r Report) error {
+	return s.write(func(t *tx) error {
+		var h holding
+		if !t.get(`SELECT t.goal, t.id, r.agent, r.started FROM run r JOIN task t ON t.id = r.task WHERE r.id = ?`,
+			[]any{run}, &h.goal, &h.task, &h.agent, &h.started) {
+			return ErrGone
+		}
+		t.emit(Event{Type: "report.refused", Actor: "controller", Recipient: h.agent, Goal: h.goal, Task: h.task, Run: run,
+			Cause: h.started}, body{"was": r.Type, "why": ErrStale.Error()})
+		return nil
+	})
+}

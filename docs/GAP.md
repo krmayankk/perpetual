@@ -1,33 +1,33 @@
 # Gap report: what exists, and how far it is from the plan
 
-2026-12-26, against the experiment in pull request 1: about 1,100 lines, mostly Python, with one agent, a scripted
-model, a container sandbox and a live page. Its Claude adapter has only run against a local fake of the API.
+2026-12-27. The Go core runs a scripted planner, two workers and a verifier. The first experiment, in Python, still
+holds the sandbox, the spending cap and a Claude adapter that has only run against a local fake of the API.
 
 ## By milestone
 
 | Milestone | State | Missing |
 | --- | --- | --- |
 | 0. Fake agent completes a goal in CI | Exit test passes | `SPEC.md` skeleton |
-| 1. Crash-safe core | About half | Tasks, leases, inbox, outbox, resuming after a crash |
+| 1. Crash-safe core | Mostly built | 1,000 random crashes. The outbox waits for the first effect outside the harness |
 | 2. Independent proof | Sandbox only | Separate verifier, evidence, `replay`, a real agent |
-| 3. Live view and steering | Basic page, messages, kill | Lanes, redirect, pause, trying the product |
+| 3. Live view and steering | Team, conversation, record, state, notes, kill | Replay, redirect, pause, trying the product |
 | 4 to 8 | Not started | |
 
 ## By invariant
 
 | Invariant | Today |
 | --- | --- |
-| I1 Atomic history | **Holds.** State is computed from the event table, so there is nothing to fall out of step |
-| I2 One holder | Not built. One process, one worker |
-| I3 Exactly-once effect | Not built. A repeated goal starts a second run |
+| I1 Atomic history | **Holds.** One transaction writes both. Random histories confirm that events alone explain the state |
+| I2 One holder | **Holds.** Modelled, and tested with expired leases and many agents asking at once |
+| I3 Exactly-once effect | Holds for incoming requests. There are no outgoing effects yet |
 | I4 No proof, no merge | Not built. There is no merge |
-| I5 Separation | **Broken.** With no check given, the builder chooses the command that judges it, and it always runs in the builder's own sandbox |
-| I6 Stop wins | Holds for one run: modelled, and tested on a running command and a hung model call |
-| I7 Bounded spend | Holds per day only. The worst case is reserved before each call |
-| I8 Crash safety | **Broken.** A restart ends the run in progress |
+| I5 Separation | Partly. Only a verifier can pass a task, in its own process and without the worker's reasoning. The checks are scripted |
+| I6 Stop wins | Holds for agents that stay in their process group: 30 kills of one sleeping agent took 5 ms at worst. Tested with a frozen harness and agents that ignore signals |
+| I7 Bounded spend | Python only, per day. The Go core cannot spend yet |
+| I8 Crash safety | Partly. A restart puts the task back, tested for one crash |
 | I9 Attributable | Partly. Events name the run and model, with no bundle or evidence |
-| I10 Neutral core | Holds. Only the model adapter imports a vendor |
-| I11 Secrets stay out | Holds, and tested |
+| I10 Neutral core | Holds. The Go core knows only a command to start and JSON lines |
+| I11 Secrets stay out | Holds, and tested: agents start with an empty environment |
 | I12 No deploy without a way back | Not built. There is no deploy |
 
 ## Keep, change, delete

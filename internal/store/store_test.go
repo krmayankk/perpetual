@@ -1,0 +1,398 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func next(t *testing.T, s *Store, role string) *Grant {
+	t.Helper()
+	g, err := s.Next(role+"-1", role, time.Minute)
+	must(t, err)
+	if g == nil {
+		t.Fatalf("nothing for the %s", role)
+	}
+	return g
+}
+
+func accept(t *testing.T, s *Store, g *Grant, r Report) {
+	t.Helper()
+	if done, err := s.Accept(g.Run, g.Fence, r); err != nil || !done {
+		t.Fatalf("%s: done=%v err=%v", r.Type, done, err)
+	}
+}
+
+var (
+	plan = Report{Type: "plan", Tasks: []Draft{{Key: "a", Title: "A", Proof: "a works"},
+		{Key: "b", Title: "B", Proof: "b works", After: []string{"a"}}}}
+	pass = Report{Type: "verdict", Pass: true, Checks: []Check{{Name: "c", OK: true}}}
+	fail = Report{Type: "verdict", Checks: []Check{{Name: "c", Output: "boom"}}}
+)
+
+func planned(t *testing.T) *Store {
+	s := open(t)
+	must(t, s.AddGoal(Request{"t", "1"}, "g"))
+	accept(t, s, next(t, s, "planner"), plan)
+	return s
+}
+
+func state(t *testing.T, s *Store, table string, id int64) (v string) {
+	t.Helper()
+	must(t, s.db.QueryRow(`SELECT state FROM `+table+` WHERE id = ?`, id).Scan(&v))
+	return v
+}
+
+func TestAGoalIsPlannedBuiltRejectedFixedAndAchieved(t *testing.T) {
+	s := planned(t)
+	a := next(t, s, "worker")
+	if g, _ := s.Next("worker-2", "worker", time.Minute); g != nil {
+		t.Fatal("B started before A was verified")
+	}
+	accept(t, s, a, Report{Type: "handoff"})
+	accept(t, s, next(t, s, "verifier"), fail)
+	again := next(t, s, "worker")
+	if again.Task != a.Task || again.Brief.Attempt != 2 || !strings.Contains(again.Brief.Finding, "boom") {
+		t.Fatalf("the worker was not told what went wrong: %+v", again.Brief)
+	}
+	accept(t, s, again, Report{Type: "handoff"})
+	check := next(t, s, "verifier")
+	if check.Brief.Finding != "" {
+		t.Fatal("the verifier should not see past findings")
+	}
+	accept(t, s, check, pass)
+	accept(t, s, next(t, s, "worker"), Report{Type: "handoff"})
+	accept(t, s, next(t, s, "verifier"), pass)
+	if got := state(t, s, "goal", 1); got != "achieved" {
+		t.Fatal(got)
+	}
+}
+
+// I1: a state change and its event commit together, or neither does.
+func TestI1AtomicHistory(t *testing.T) {
+	s := planned(t)
+	g := next(t, s, "worker")
+	before, _ := s.Events(0, 1000)
+	_, err := s.db.Exec(`CREATE TRIGGER sabotage BEFORE UPDATE OF state ON run BEGIN SELECT RAISE(ABORT, 'disk on fire'); END`)
+	must(t, err)
+	if _, err := s.Accept(g.Run, g.Fence, Report{Type: "handoff"}); err == nil {
+		t.Fatal("expected the write to fail")
+	}
+	after, _ := s.Events(0, 1000)
+	if len(after) != len(before) || state(t, s, "task", g.Task) != "leased" {
+		t.Fatal("part of a failed change was kept")
+	}
+	for _, q := range []string{`UPDATE event SET type = 'x'`, `DELETE FROM event`} {
+		if _, err := s.db.Exec(q); err == nil {
+			t.Fatalf("history was changed by %s", q)
+		}
+	}
+}
+
+func TestIllegalTransitionsAreRefusedByTheDatabase(t *testing.T) {
+	s := planned(t)
+	for _, q := range []string{`UPDATE task SET state = 'verified' WHERE id = 2`, `UPDATE task SET state = 'ready' WHERE id = 1`,
+		`UPDATE run SET state = 'running'`, `UPDATE goal SET state = 'nonsense'`, `UPDATE lease SET fence = 0`} {
+		if _, err := s.db.Exec(q); err == nil {
+			t.Errorf("allowed: %s", q)
+		}
+	}
+}
+
+// I2: one holder at a time, and a former holder's result is rejected.
+func TestI2OneHolder(t *testing.T) {
+	s := planned(t)
+	slow, err := s.Next("worker-1", "worker", time.Millisecond)
+	must(t, err)
+	time.Sleep(5 * time.Millisecond)
+	if _, err := s.Accept(slow.Run, slow.Fence, Report{Type: "handoff"}); !errors.Is(err, ErrStale) {
+		t.Fatal("an expired lease still worked:", err)
+	}
+	must(t, s.Fail(slow.Run, "lost", "went quiet"))
+	quick := next(t, s, "worker")
+	if quick.Task != slow.Task || quick.Fence <= slow.Fence {
+		t.Fatalf("%+v then %+v", slow, quick)
+	}
+	for _, fence := range []int64{slow.Fence, quick.Fence} {
+		if _, err := s.Accept(slow.Run, fence, Report{Type: "handoff"}); !errors.Is(err, ErrStale) {
+			t.Fatal("the former holder's result was accepted:", err)
+		}
+	}
+	accept(t, s, quick, Report{Type: "handoff"})
+}
+
+func TestI2ManyAgentsAskingAtOnceNeverShareATask(t *testing.T) {
+	s := open(t)
+	for i := range 20 {
+		must(t, s.AddGoal(Request{"t", fmt.Sprint(i)}, "g"))
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	seen := map[int64]bool{}
+	for i := range 8 {
+		wg.Go(func() {
+			for {
+				g, err := s.Next(fmt.Sprint("planner-", i), "planner", time.Minute)
+				if err != nil {
+					t.Error(err)
+				}
+				if g == nil {
+					return
+				}
+				mu.Lock()
+				if seen[g.Task] {
+					t.Errorf("task %d handed out twice", g.Task)
+				}
+				seen[g.Task] = true
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if len(seen) != 20 {
+		t.Fatalf("%d of 20 tasks handed out", len(seen))
+	}
+}
+
+// I3: the same request twice changes state once.
+func TestI3ExactlyOnceEffect(t *testing.T) {
+	s := open(t)
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			if err := s.AddGoal(Request{"page", "same"}, "g"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	must(t, s.AddGoal(Request{"page", "other"}, "g"))
+	var goals int
+	must(t, s.db.QueryRow(`SELECT count(*) FROM goal`).Scan(&goals))
+	if goals != 2 {
+		t.Fatalf("%d goals from 2 requests", goals)
+	}
+}
+
+// I5: a worker cannot judge, plan, or do anything but its own job.
+func TestI5Separation(t *testing.T) {
+	s := planned(t)
+	w := next(t, s, "worker")
+	for _, r := range []Report{pass, plan, {Type: "nonsense"}} {
+		if _, err := s.Accept(w.Run, w.Fence, r); !errors.Is(err, ErrInvalid) {
+			t.Errorf("a worker sent %q: %v", r.Type, err)
+		}
+	}
+	accept(t, s, w, Report{Type: "handoff"})
+	v := next(t, s, "verifier")
+	lie := Report{Type: "verdict", Pass: true, Checks: fail.Checks}
+	for _, r := range []Report{lie, {Type: "verdict", Pass: true}} {
+		if _, err := s.Accept(v.Run, v.Fence, r); !errors.Is(err, ErrInvalid) {
+			t.Errorf("a pass without passing checks was accepted: %v", err)
+		}
+	}
+}
+
+func TestBadPlansLeaveNothingBehind(t *testing.T) {
+	for name, tasks := range map[string][]Draft{
+		"empty":    nil,
+		"no proof": {{Key: "a", Title: "A"}},
+		"loop":     {{Key: "a", Title: "A", Proof: "p", After: []string{"b"}}, {Key: "b", Title: "B", Proof: "p", After: []string{"a"}}},
+		"same key": {{Key: "a", Title: "A", Proof: "p"}, {Key: "a", Title: "B", Proof: "p"}},
+	} {
+		s := open(t)
+		must(t, s.AddGoal(Request{"t", "1"}, "g"))
+		g := next(t, s, "planner")
+		if _, err := s.Accept(g.Run, g.Fence, Report{Type: "plan", Tasks: tasks}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+		var n int
+		must(t, s.db.QueryRow(`SELECT count(*) FROM task`).Scan(&n))
+		if n != 1 {
+			t.Errorf("%s: left %d tasks", name, n)
+		}
+	}
+}
+
+// I6: after a kill commits, nothing starts and no result counts.
+func TestI6StopWins(t *testing.T) {
+	s := planned(t)
+	w := next(t, s, "worker")
+	must(t, s.Kill(Request{"t", "k"}, 0))
+	if _, err := s.Accept(w.Run, w.Fence, Report{Type: "handoff"}); !errors.Is(err, ErrStale) {
+		t.Fatal("a stopped run's result counted:", err)
+	}
+	if err := s.Attach(w, 1, 1); !errors.Is(err, ErrStale) {
+		t.Fatal("a stopped run was allowed to begin:", err)
+	}
+	if err := s.AddGoal(Request{"t", "2"}, "g"); !errors.Is(err, ErrHalted) {
+		t.Fatal(err)
+	}
+	must(t, s.Release(Request{"t", "r"}))
+	if g, _ := s.Next("worker-1", "worker", time.Minute); g != nil {
+		t.Fatal("a stopped goal came back")
+	}
+	must(t, s.AddGoal(Request{"t", "2"}, "a refused request can be tried again"))
+}
+
+func TestI6KillingOneGoalLeavesTheOtherAlone(t *testing.T) {
+	s := open(t)
+	must(t, s.AddGoal(Request{"t", "1"}, "one"))
+	must(t, s.AddGoal(Request{"t", "2"}, "two"))
+	one, two := next(t, s, "planner"), next(t, s, "planner")
+	must(t, s.Kill(Request{"t", "k"}, 1))
+	if _, err := s.Accept(one.Run, one.Fence, plan); !errors.Is(err, ErrStale) {
+		t.Fatal(err)
+	}
+	accept(t, s, two, plan)
+	if err := s.Kill(Request{"t", "k2"}, 1); !errors.Is(err, ErrGone) {
+		t.Fatal("killed twice:", err)
+	}
+}
+
+func TestThreeStrikesAsksAPerson(t *testing.T) {
+	s := planned(t)
+	for range maxStrikes {
+		g := next(t, s, "worker")
+		must(t, s.Fail(g.Run, "failed", "crashed"))
+	}
+	if got := state(t, s, "task", 2); got != "blocked" {
+		t.Fatal(got)
+	}
+	lost := planned(t)
+	for range maxStrikes + 2 {
+		must(t, lost.Fail(next(t, lost, "worker").Run, "lost", "we restarted"))
+	}
+	if got := state(t, lost, "task", 2); got != "ready" {
+		t.Fatal("being cut off by us counted against the task:", got)
+	}
+}
+
+// Random histories: rebuild every state from events alone and compare with the tables. This is
+// what lets the page trust the event stream.
+func TestEventsAloneExplainTheState(t *testing.T) {
+	for seed := range int64(30) {
+		rng := rand.New(rand.NewSource(seed))
+		s := open(t)
+		var live []*Grant
+		for i := range 150 {
+			req := Request{"t", fmt.Sprint(i)}
+			switch n := rng.Intn(20); {
+			case n < 2:
+				s.AddGoal(req, "g")
+			case n == 2 && rng.Intn(4) == 0:
+				s.Kill(req, 0)
+			case n == 3:
+				s.Kill(req, 1+rng.Int63n(5))
+			case n == 4:
+				s.Release(req)
+			case n < 12:
+				role := []string{"planner", "worker", "verifier"}[rng.Intn(3)]
+				if g, err := s.Next(role, role, time.Minute); err != nil {
+					t.Fatal(err)
+				} else if g != nil {
+					live = append(live, g)
+				}
+			case len(live) > 0:
+				g := live[rng.Intn(len(live))] // often one that already ended
+				r := map[string]Report{"planner": plan, "worker": {Type: "handoff"}, "verifier": pass}[g.Brief.Role]
+				if g.Brief.Role == "verifier" && rng.Intn(2) == 0 {
+					r = fail
+				}
+				if rng.Intn(4) == 0 {
+					s.Fail(g.Run, []string{"failed", "lost"}[rng.Intn(2)], "x")
+				} else if _, err := s.Accept(g.Run, g.Fence, r); err != nil && !errors.Is(err, ErrStale) {
+					t.Fatal(seed, err)
+				}
+			}
+		}
+		want := map[string]string{}
+		for _, table := range []string{"goal", "task", "run"} {
+			rows, err := s.db.Query(`SELECT id, state FROM ` + table)
+			must(t, err)
+			for rows.Next() {
+				var id int64
+				var st string
+				must(t, rows.Scan(&id, &st))
+				want[fmt.Sprint(table, id)] = st
+			}
+			rows.Close()
+		}
+		events, err := s.Events(0, 1e6)
+		must(t, err)
+		got := fold(events)
+		for k, v := range want {
+			if k0 := got[k]; k0 != v {
+				t.Fatalf("seed %d: %s is %q, but its events say %q", seed, k, v, k0)
+			}
+		}
+	}
+}
+
+// fold is the same reading of events that the page does in ui.html.
+func fold(events []Event) map[string]string {
+	st, goalOf := map[string]string{}, map[string]int64{}
+	for _, e := range events {
+		var b struct {
+			State string `json:"state"`
+			Pass  bool   `json:"pass"`
+			Brief Brief  `json:"brief"`
+		}
+		json.Unmarshal(e.Body, &b)
+		goal, task, run := fmt.Sprint("goal", e.Goal), fmt.Sprint("task", e.Task), fmt.Sprint("run", e.Run)
+		if e.Task != 0 {
+			goalOf[task] = e.Goal
+		}
+		switch e.Type {
+		case "goal.added":
+			st[goal] = "active"
+		case "goal.achieved":
+			st[goal] = "achieved"
+		case "goal.stopped":
+			st[goal] = "stopped"
+			for k, g := range goalOf {
+				if g == e.Goal && st[k] != "verified" {
+					st[k] = "abandoned"
+				}
+			}
+		case "task.added":
+			st[task] = "ready"
+		case "run.started":
+			st[run], st[task] = "running", "leased"
+			if b.Brief.Role == "verifier" {
+				st[task] = "verifying"
+			}
+		case "run.ended":
+			st[run] = b.State
+		case "plan", "task.verified":
+			st[task] = "verified"
+		case "handoff":
+			st[task] = "submitted"
+		case "task.returned", "task.blocked":
+			st[task] = b.State
+		}
+	}
+	return st
+}
