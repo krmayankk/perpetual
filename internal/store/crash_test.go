@@ -136,10 +136,13 @@ func crashLane(t *testing.T, binary string, crashes int, seed int64, cut, killed
 				confirmed = res.StatusCode == 200
 			}
 			if !last && rng.Intn(3) == 0 { // sometimes an agent dies too
-				time.Sleep(life / 2)
-				if pids := tagged(home); len(pids) > 0 {
-					syscall.Kill(pids[rng.Intn(len(pids))], syscall.SIGKILL)
-					agents++
+				time.Sleep(time.Duration(rng.Int63n(int64(life)/2 + 1)))
+				for end := time.Now().Add(life); time.Now().Before(end); time.Sleep(time.Millisecond) {
+					if pids := tagged(home); len(pids) > 0 {
+						syscall.Kill(pids[rng.Intn(len(pids))], syscall.SIGKILL)
+						agents++
+						break
+					}
 				}
 			}
 		}
