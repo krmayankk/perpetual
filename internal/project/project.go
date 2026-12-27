@@ -1,0 +1,170 @@
+// Package project keeps what the agents build: one git repository per goal, under the harness's home.
+//
+// Agents never touch it. They get a copy, and hand back a patch, which is applied inside git's own
+// database. So their files are never laid out on this computer, and nothing in them is ever run here.
+package project
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Projects are kept under Dir.
+type Projects struct{ dir string }
+
+var ErrBadPatch = errors.New("the handed over changes cannot be used")
+
+func Open(home string) *Projects { return &Projects{filepath.Join(home, "projects")} }
+
+// Path is where the goal's repository is. Its main branch holds verified work only.
+func (p *Projects) Path(goal int64) string { return filepath.Join(p.dir, fmt.Sprint(goal)+".git") }
+
+// git runs one command in the goal's repository, with nobody's personal settings.
+func (p *Projects) git(goal int64, in []byte, env []string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir", p.Path(goal), "-c", "gc.auto=0", "-c", "core.fsync=committed,loose-object"}, args...)...)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_AUTHOR_NAME=perpetual", "GIT_AUTHOR_EMAIL=perpetual@localhost", "GIT_COMMITTER_NAME=perpetual", "GIT_COMMITTER_EMAIL=perpetual@localhost"}, env...)
+	cmd.Stdin = bytes.NewReader(in)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		err = fmt.Errorf("git %s: %w: %s", args[0], err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return out, err
+}
+
+func (p *Projects) line(goal int64, in []byte, env []string, args ...string) (string, error) {
+	out, err := p.git(goal, in, env, args...)
+	return strings.TrimSpace(string(out)), err
+}
+
+// Start returns the empty commit every project begins with, making the repository if needed. It
+// is the same commit every time, so a crash halfway does no harm.
+func (p *Projects) Start(goal int64) (string, error) {
+	if err := os.MkdirAll(p.dir, 0o700); err != nil {
+		return "", err
+	}
+	if _, err := p.git(goal, nil, nil, "init", "-q", "--bare", "-b", "main"); err != nil {
+		return "", err
+	}
+	tree, err := p.line(goal, nil, nil, "mktree")
+	if err != nil {
+		return "", err
+	}
+	date := "2026-01-01T00:00:00Z"
+	return p.line(goal, []byte("Start\n"), []string{"GIT_AUTHOR_DATE=" + date, "GIT_COMMITTER_DATE=" + date}, "commit-tree", tree)
+}
+
+// Apply records a patch made against base, and returns the new commit.
+func (p *Projects) Apply(goal int64, base string, patch []byte, message string) (string, error) {
+	if len(bytes.TrimSpace(patch)) == 0 {
+		return "", fmt.Errorf("%w: nothing was changed", ErrBadPatch)
+	}
+	dir, err := os.MkdirTemp("", "perpetual-index")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	index := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
+	if _, err := p.git(goal, nil, index, "read-tree", base); err != nil {
+		return "", err
+	}
+	if _, err := p.git(goal, patch, index, "apply", "--cached", "--whitespace=nowarn", "-"); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrBadPatch, err)
+	}
+	// Links could point at files outside the project, and nested repositories hide what they hold.
+	files, err := p.git(goal, nil, index, "ls-files", "-s", "-z")
+	if err != nil {
+		return "", err
+	}
+	for _, f := range strings.Split(string(files), "\x00") {
+		if strings.HasPrefix(f, "120000 ") || strings.HasPrefix(f, "160000 ") {
+			_, name, _ := strings.Cut(f, "\t")
+			return "", fmt.Errorf("%w: %q is a link or a nested repository, and only plain files are allowed", ErrBadPatch, name)
+		}
+	}
+	tree, err := p.line(goal, nil, index, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	return p.line(goal, []byte(message+"\n"), nil, "commit-tree", tree, "-p", base)
+}
+
+// Merge brings work up to date with head. If both changed the same lines it returns those files instead.
+func (p *Projects) Merge(goal int64, head, work, message string) (commit string, conflicts []string, err error) {
+	if base, err := p.line(goal, nil, nil, "merge-base", head, work); err != nil {
+		return "", nil, err
+	} else if base == head {
+		return work, nil, nil // nothing has happened since
+	}
+	out, err := p.git(goal, nil, nil, "merge-tree", "--write-tree", "--name-only", "--no-messages", head, work)
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", lines[1:], nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	commit, err = p.line(goal, []byte(message+"\n"), nil, "commit-tree", lines[0], "-p", head, "-p", work)
+	return commit, nil, err
+}
+
+// Pack writes a copy of the project at commit, for an agent to unpack.
+func (p *Projects) Pack(goal int64, commit, file string) error {
+	ref := "refs/packs/" + filepath.Base(file)
+	if _, err := p.git(goal, nil, nil, "update-ref", ref, commit); err != nil {
+		return err
+	}
+	defer p.git(goal, nil, nil, "update-ref", "-d", ref)
+	_, err := p.git(goal, nil, nil, "bundle", "create", "-q", file, ref)
+	return err
+}
+
+// Publish points main at verified work, so that anyone can clone it.
+func (p *Projects) Publish(goal int64, commit string) error {
+	_, err := p.git(goal, nil, nil, "update-ref", "refs/heads/main", commit)
+	return err
+}
+
+var isCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// Files lists what the project holds at commit.
+func (p *Projects) Files(goal int64, commit string) ([]string, error) {
+	if !isCommit.MatchString(commit) {
+		return nil, errors.New("not a commit")
+	}
+	out, err := p.git(goal, nil, nil, "ls-tree", "-r", "-z", "--name-only", commit)
+	files := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	if len(out) == 0 {
+		files = []string{}
+	}
+	return files, err
+}
+
+// File returns one file at commit.
+func (p *Projects) File(goal int64, commit, path string) ([]byte, error) {
+	if !isCommit.MatchString(commit) {
+		return nil, errors.New("not a commit")
+	}
+	return p.git(goal, nil, nil, "cat-file", "blob", commit+":"+path)
+}
+
+// Diff shows what commit changed.
+func (p *Projects) Diff(goal int64, commit string) ([]byte, error) {
+	if !isCommit.MatchString(commit) {
+		return nil, errors.New("not a commit")
+	}
+	return p.git(goal, nil, nil, "diff", "--no-ext-diff", "--no-textconv", "--stat", "--patch", commit+"^1", commit)
+}
