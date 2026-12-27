@@ -33,13 +33,18 @@ If claiming success were the only way out, a stuck agent would claim success. So
 stuck, what is in the way, and what it needs.
 
 ```mermaid
-flowchart LR
-    agent[Agent] -- "stuck, and what it needs" --> blocked[Task waits]
-    blocked --> you([You])
-    you -- answer --> back[Task goes back to work,<br/>answer in the next brief]
-    agent -. nothing held against it .-> agent
-    other[Every other task] --> on[Carries on]
+sequenceDiagram
+    participant A as Agent
+    participant C as Controller
+    actor You
+    A->>C: I'm stuck, and here is what I need
+    Note over C: the task waits,<br/>every other task carries on
+    C->>You: the question
+    You->>C: your answer
+    C->>A: the task again, with your answer in the brief
 ```
+
+Stopping is not held against the task: its count of failures starts again at zero.
 
 The same happens after three failed attempts. [The rules every agent gets](../../internal/store/rules.md) say when to
 stop. They only ask. What enforces them has to be outside the agent.
