@@ -20,7 +20,7 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 		json.Unmarshal(raw, &q)
 		tasks := []map[string]any{}
 		for _, d := range plan {
-			tasks = append(tasks, map[string]any{"key": d.Key, "title": d.Title, "proof": d.Proof, "after": append([]string{}, d.After...)})
+			tasks = append(tasks, map[string]any{"key": d.Key, "title": d.Title, "proof": d.Proof, "checks": d.Checks, "after": append([]string{}, d.After...)})
 		}
 		answer := map[string]any{"outcome": "plan", "text": "Two tasks can be done side by side after the first.", "need": "", "tasks": tasks}
 		if strings.Contains(string(raw), StuckWord) {

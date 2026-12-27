@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"github.com/krmayankk/perpetual/internal/door"
+	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
 )
@@ -34,16 +37,19 @@ type Agent struct {
 	Command []string          `json:"-"`
 	Sandbox *sandbox.Sandbox  `json:"sandbox"` // nil runs it as an ordinary process: scripted agents only
 	Show    map[string]string `json:"-"`       // files it may read, and where it sees them
+	Env     []string          `json:"-"`       // more for its environment
+	Checks  bool              `json:"checks"`  // it runs each check in a sandbox of its own
 	Door    *door.Door        `json:"door"`    // its way to a model, or nil
 }
 
 type Controller struct {
-	Store  *store.Store
-	Team   []Agent
-	Env    []string      // everything the agents' environment contains
-	Lease  time.Duration // a run that cannot renew within this loses its task
-	MaxRun time.Duration
-	Tick   time.Duration
+	Store    *store.Store
+	Projects *project.Projects
+	Team     []Agent
+	Env      []string      // everything the agents' environment contains
+	Lease    time.Duration // a run that cannot renew within this loses its task
+	MaxRun   time.Duration
+	Tick     time.Duration
 
 	mu   sync.Mutex
 	busy map[string]*process // by agent name
@@ -87,6 +93,20 @@ func (c *Controller) recover() error {
 	every := func(int64) bool { return true }
 	if err := errors.Join(endAll(c.Store, every), sandbox.Remove(c.Store.Home, every)); err != nil {
 		return err
+	}
+	for _, dir := range []string{"packs", "scratch"} {
+		if err := os.RemoveAll(filepath.Join(c.Store.Home, dir)); err != nil {
+			return err
+		}
+	}
+	heads, err := c.Store.Heads()
+	if err != nil {
+		return err
+	}
+	for goal, head := range heads { // in case we crashed between the two
+		if err := c.Projects.Publish(goal, head); err != nil {
+			log.Print("controller: ", err)
+		}
 	}
 	running, err := c.Store.Running()
 	for run := range running {
@@ -144,7 +164,26 @@ func (c *Controller) step() error {
 // work runs one agent process from start to end. It closes started once p.kill is usable.
 func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan struct{}) {
 	mark, command := tag(c.Store)+strconv.FormatInt(g.Run, 10), a.Command
-	env := append(slices.Clone(c.Env), mark)
+	env := append(append(slices.Clone(c.Env), a.Env...), mark)
+	files, err := c.files(g)
+	if err != nil || files == nil {
+		close(started)
+		if err != nil {
+			c.Store.Fail(g.Run, "failed", err.Error())
+		}
+		return
+	}
+	defer files.remove()
+	show := maps.Clone(a.Show)
+	if a.Sandbox != nil && files.pack != "" {
+		if show == nil {
+			show = map[string]string{}
+		}
+		show[files.pack] = sandbox.Files
+		env = append(env, project.Packed+"="+sandbox.Files)
+	} else if files.pack != "" {
+		env = append(env, project.Packed+"="+files.pack)
+	}
 	if a.Sandbox != nil {
 		socket := ""
 		if a.Door != nil {
@@ -157,11 +196,11 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 			}
 			defer shut()
 		}
-		command = a.Sandbox.Command(g.Run, env, a.Command, a.Show, socket)
+		command = a.Sandbox.Command(g.Run, env, a.Command, show, socket)
 		env = append(os.Environ(), mark) // for the docker command itself, not for what runs inside
 	}
 	cmd := exec.Command(command[0], command[1:]...)
-	cmd.Env = env
+	cmd.Env, cmd.Dir = env, files.scratch
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.WaitDelay = time.Second
 	var stderr tail
@@ -215,7 +254,7 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 	})
 	defer late.Stop()
 
-	why := c.listen(g, stdout)
+	why := c.listen(g, files, stdout)
 	if why == "" {
 		return // it gave its result
 	}
@@ -229,13 +268,20 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 }
 
 // listen applies reports until the result arrives. It returns why the run failed, or "".
-func (c *Controller) listen(g *store.Grant, out io.Reader) string {
+func (c *Controller) listen(g *store.Grant, f *files, out io.Reader) string {
 	lines := bufio.NewScanner(out)
-	lines.Buffer(nil, 1<<20)
+	lines.Buffer(nil, 32<<20)
 	for lines.Scan() {
 		var r store.Report
 		if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
 			return "it sent something that is not a report"
+		}
+		r.Work = f.commit
+		if r.Type == "handoff" {
+			var err error
+			if r.Work, err = c.Projects.Apply(g.Goal, f.commit, r.Patch, g.Brief.Task+"\n\n"+r.Changed); err != nil {
+				return err.Error()
+			}
 		}
 		done, err := c.Store.Accept(g.Run, g.Fence, r)
 		switch {
@@ -245,10 +291,68 @@ func (c *Controller) listen(g *store.Grant, out io.Reader) string {
 		case err != nil:
 			return err.Error()
 		case done:
+			if heads, err := c.Store.Heads(); r.Type == "verdict" && err == nil && heads[g.Goal] == r.Work {
+				if err := c.Projects.Publish(g.Goal, r.Work); err != nil {
+					log.Print("controller: ", err)
+				}
+			}
 			return ""
 		}
 	}
+	if errors.Is(lines.Err(), bufio.ErrTooLong) {
+		return "what it sent is too large"
+	}
 	return "it ended without a result"
+}
+
+// files is what a run works on: a commit, packed for the agent to unpack.
+type files struct{ commit, pack, scratch string }
+
+func (f *files) remove() {
+	if f.pack != "" {
+		os.Remove(f.pack)
+	}
+	os.RemoveAll(f.scratch)
+}
+
+// files prepares the project for a run. It returns nil if there is nothing to do after all.
+func (c *Controller) files(g *store.Grant) (*files, error) {
+	f := &files{scratch: filepath.Join(c.Store.Home, "scratch", fmt.Sprint(g.Run))}
+	if err := os.MkdirAll(f.scratch, 0o700); err != nil {
+		return nil, err
+	}
+	if g.Brief.Role == "planner" {
+		return f, nil
+	}
+	head := g.Head
+	if head == "" {
+		var err error
+		if head, err = c.Projects.Start(g.Goal); err != nil {
+			return nil, err
+		}
+	}
+	f.commit = head
+	if g.Work != "" { // the last try, together with what others finished since
+		commit, conflicts, err := c.Projects.Merge(g.Goal, head, g.Work, "Merge: "+g.Brief.Task)
+		if err != nil {
+			return nil, err
+		}
+		if len(conflicts) > 0 && g.Brief.Role == "verifier" {
+			f.remove()
+			return nil, c.Store.Clashed(g, conflicts)
+		}
+		if len(conflicts) == 0 {
+			f.commit = commit
+		}
+	} else if g.Brief.Role == "verifier" {
+		return nil, errors.New("there is nothing to check")
+	}
+	packs := filepath.Join(c.Store.Home, "packs")
+	if err := os.MkdirAll(packs, 0o700); err != nil {
+		return nil, err
+	}
+	f.pack = filepath.Join(packs, fmt.Sprint(g.Run))
+	return f, c.Projects.Pack(g.Goal, f.commit, f.pack)
 }
 
 func (c *Controller) renew(g *store.Grant, p *process, stop chan struct{}) {

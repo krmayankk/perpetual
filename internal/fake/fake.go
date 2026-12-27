@@ -1,8 +1,7 @@
 // Package fake is a scripted agent: free, repeatable, and always building the same calculator.
 //
-// Its words and results are made up, except for the escape attempts, which are real. The process,
-// the brief it reads, the reports it sends and the way the controller treats it are the same as
-// for a real agent.
+// No model is involved, so what it says is made up. What it does is real: it writes a calculator, and
+// tries to escape when asked to. Everything around it is the same as for a real agent.
 package fake
 
 import (
@@ -12,23 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
 )
-
-var plan = []store.Draft{
-	{Key: "sums", Title: "Read a sum and work it out", Proof: "2 + 3 * 4 gives 14"},
-	{Key: "brackets", Title: "Handle brackets", Proof: "(2 + 3) * 4 gives 20", After: []string{"sums"}},
-	{Key: "negatives", Title: "Handle negative numbers", Proof: "-5 + 2 gives -3, and 2 * -3 gives -6", After: []string{"sums"}},
-	{Key: "errors", Title: "Explain bad input", Proof: "2 + gives a clear message, not a crash", After: []string{"brackets", "negatives"}},
-}
-
-var work = map[string][2][]string{ // steps, then what changed and what is still risky
-	plan[0].Title: {{"Splitting the text into numbers and signs", "Making * and / go before + and -"}, {"Added the calculator", "Brackets are not handled yet"}},
-	plan[1].Title: {{"Treating a bracket as a sum inside a sum", "Trying brackets inside brackets"}, {"The calculator accepts brackets", "A missing bracket gives a confusing error"}},
-	plan[2].Title: {{"Allowing a minus sign at the start of a sum"}, {"A sum may start with a minus sign", "I did not try a minus sign after * or /"}},
-	plan[3].Title: {{"Collecting ways to get it wrong", "Writing a message for each"}, {"Bad input gets a message that says where it went wrong", "Messages are in English only"}},
-}
 
 // StuckWord in a goal makes the script stop and ask for help on one task, to show what that looks like.
 const StuckWord = "(get stuck)"
@@ -62,10 +48,16 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 		return enc.Encode(store.Report{Type: "plan", Text: "Two tasks can be done side by side after the first.", Tasks: plan})
 	case "worker":
 		w, ok := work[b.Task]
+		if fix, known := fixes[b.Task]; known && b.Finding != "" {
+			w = fix
+		}
 		if !ok {
 			return fmt.Errorf("the script has nothing for %q", b.Task)
 		}
-		steps, result := w[0], w[1]
+		files, err := project.Unpack(".")
+		if err != nil {
+			return err
+		}
 		if strings.Contains(b.Goal, EscapeWord) && b.Task == plan[0].Title && b.Finding == "" {
 			through := 0
 			for _, p := range sandbox.Probes {
@@ -82,29 +74,24 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 			}
 		}
 		if b.Finding != "" {
-			say("Reproducing the problem first: " + strings.TrimSpace(b.Finding))
-			steps = []string{"Allowing a minus sign wherever a number can start"}
-			result = []string{"A minus sign now works before any number", "None that I know of"}
+			say("Reproducing the problem first: " + lastLine(b.Finding))
 		}
-		for _, s := range steps {
-			say(s)
+		for _, text := range w.says {
+			say(text)
 		}
-		return enc.Encode(store.Report{Type: "handoff", Changed: result[0], Risk: result[1]})
-	case "verifier":
-		say("Checking the work without seeing how it was done")
-		var checks []store.Check
-		for _, p := range strings.Split(b.Proof, ", and ") {
-			checks = append(checks, store.Check{Name: p, OK: true, Output: "as expected"})
+		if err := w.build(); err != nil {
+			return err
 		}
-		if b.Task == plan[2].Title && b.Attempt == 1 {
-			checks[1].OK, checks[1].Output = false, "crashed: expected a number, found -"
+		patch, err := files.Patch()
+		if err != nil {
+			return err
 		}
-		say("Comparing the answers")
-		pass := true
-		for _, c := range checks {
-			pass = pass && c.OK
-		}
-		return enc.Encode(store.Report{Type: "verdict", Pass: pass, Checks: checks})
+		return enc.Encode(store.Report{Type: "handoff", Changed: w.changed, Risk: w.risk, Patch: patch})
 	}
 	return fmt.Errorf("unknown role %q", b.Role)
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return lines[len(lines)-1]
 }
