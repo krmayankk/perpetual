@@ -25,7 +25,7 @@ verifier rejects one task so you can see it go back.
 
 | View | Shows |
 | --- | --- |
-| Team | Who is working on what, and each task's progress |
+| Team | A lane for you and each agent, with an arrow for every handover. Point at a task to follow it |
 | Conversation | Who said what to whom, in plain words |
 | Record | Every event as stored, and the event that caused it |
 | State | The harness's own tables: tasks, leases, runs, inbox |
