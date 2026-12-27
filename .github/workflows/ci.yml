@@ -28,6 +28,7 @@ jobs:
           persist-credentials: false
       - run: test -z "$(gofmt -l cmd internal)" && go vet ./...
       - run: google-chrome --version    # without it the page test would be skipped
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358    # runs against a made-up model, with no key
       - run: go test -race -v ./...
       - run: PERPETUAL_CRASHES=1000 go test -count=1 -v -run I8 ./internal/store
 
