@@ -231,3 +231,19 @@ func TestAnUnsettledCallKeepsItsPlace(t *testing.T) {
 		t.Fatalf("%d: the set-aside money was forgotten", code)
 	}
 }
+
+// I11: with a subscription the agent holds its login, and the door lets that one through and no other.
+func TestOnlyItsOwnLoginPasses(t *testing.T) {
+	x := open(t, 1e6, ok)
+	x.Door.Login = "mine"
+	if code, body := x.send(t, "POST", "/v1/messages", good); code != 403 || x.calls.Load() != 0 || len(x.paid(t)) != 0 {
+		t.Errorf("someone else's login: %d %s", code, body)
+	}
+	x.Door.Login = "smuggled"
+	if code, _ := x.send(t, "POST", "/v1/messages", good); code != 200 {
+		t.Errorf("its own login: %d", code)
+	}
+	if h := x.last.Load(); h.Get("Authorization") != "Bearer smuggled" || h.Get("X-Api-Key") != "" {
+		t.Errorf("sent %v", h)
+	}
+}
