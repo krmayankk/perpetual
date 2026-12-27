@@ -562,7 +562,7 @@ This changes I11 for subscription runs: the agent CLI needs its own sign-in. Kee
 
 Do not start a milestone until the previous exit test passes in CI.
 
-Each milestone ships as small pull requests. Each pull request MUST add something a person can see on the live view or in the terminal, and SHOULD carry a number that shows it works. One that changes how the harness works MUST update [`docs/architecture/`](docs/architecture/) in the same pull request. The first ones:
+Each milestone ships as small pull requests. Each pull request MUST add something a person can see on the live view or in the terminal, and SHOULD carry a number that shows it works. One that changes how the harness works MUST update [`docs/architecture/index.html`](docs/architecture/index.html) in the same pull request. The first ones:
 
 | Pull request | You can see | Number |
 | --- | --- | --- |

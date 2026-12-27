@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How perpetual works</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f3f5f7, #0f1419); --panel: light-dark(#ffffff, #171e26); --raise: light-dark(#eaeef2, #202a35);
+    --line: light-dark(#d3dae1, #2b3743); --text: light-dark(#17202a, #e4eaf0); --dim: light-dark(#55626f, #95a3b1);
+    --accent: light-dark(#1f5fbf, #7db0ff); --good: light-dark(#17733a, #5fca86); --bad: light-dark(#b3261e, #ff8f85);
+  }
+  * { box-sizing: border-box; } html { scroll-behavior: smooth; scroll-padding-top: 20px; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  body { margin: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, sans-serif; }
+  nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--line); background: var(--panel); font-size: 14.5px; }
+  nav b { display: block; font-size: 16px; margin-bottom: 14px; } nav a { display: block; padding: 6px 10px; margin: 0 -10px; border-radius: 6px; color: var(--dim); text-decoration: none; }
+  nav a:hover { background: var(--raise); color: var(--text); } nav a[aria-current] { color: var(--text); font-weight: 600; background: var(--raise); }
+  main { max-width: 960px; padding: 28px 40px 120px; } main > section { padding-bottom: 36px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 6px 0 14px; } h2 { font-size: 24px; line-height: 1.25; margin: 36px 0 10px; } h3 { font-size: 17.5px; margin: 30px 0 6px; }
+  p, ul, ol { max-width: 68ch; margin: 10px 0; } li { margin: 5px 0; } a { color: var(--accent); } code { font: .9em ui-monospace, monospace; background: var(--raise); padding: 1px 5px; border-radius: 4px; }
+  .lead { font-size: 18px; } .dim { color: var(--dim); } .code { font-size: 14px; color: var(--dim); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  table { border-collapse: collapse; margin: 14px 0; font-size: 15px; } th, td { text-align: left; vertical-align: top; padding: 8px 22px 8px 0; border-bottom: 1px solid var(--line); } th { color: var(--dim); font-weight: 500; }
+  .wide { overflow-x: auto; }
+
+  figure { margin: 18px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
+  figure .wide { padding: 18px 18px 8px; } figure svg { display: block; width: 100%; min-width: 640px; height: auto; font: 14px system-ui, sans-serif; }
+  .controls { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); min-height: 66px; }
+  .controls button { font: inherit; font-size: 14px; color: inherit; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); padding: 5px 12px; cursor: pointer; white-space: nowrap; }
+  .controls button:disabled { opacity: .45; cursor: default; } .controls button:hover:enabled { background: var(--raise); } .controls .play { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; min-width: 76px; }
+  .controls p { margin: 0 0 0 10px; font-size: 15px; line-height: 1.45; }
+  .box rect { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; } .box text { fill: var(--text); text-anchor: middle; } .box .sub { fill: var(--dim); font-size: 12.5px; }
+  .edge path { fill: none; stroke: var(--dim); stroke-width: 1.8; } .edge .tip { fill: var(--dim); stroke: none; } .edge text { fill: var(--dim); font-size: 12.5px; paint-order: stroke; stroke: var(--panel); stroke-width: 5px; }
+  .edge.bad path { stroke: var(--bad); } .edge.bad .tip { fill: var(--bad); } .edge.bad text { fill: var(--bad); }
+  .edge.reply path:first-child { stroke-dasharray: 5 4; } .life { stroke: var(--line); stroke-width: 1.5; } .note rect { fill: var(--raise); } .note text { fill: var(--text); font-size: 13px; text-anchor: middle; }
+  .box, .edge, .note { transition: opacity .2s; } .stepping [data-k] { opacity: .22; } .stepping [data-k].seen { opacity: .75; } .stepping [data-k].on { opacity: 1; }
+  .on.box rect { stroke: var(--accent); stroke-width: 2.5; } .on.edge:not(.bad) path { stroke: var(--accent); stroke-width: 2.6; } .on.edge:not(.bad) .tip { fill: var(--accent); } .on.edge:not(.bad) text { fill: var(--text); }
+  @media (max-width: 860px) { body { grid-template-columns: minmax(0, 1fr); } nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); } main { padding: 16px 16px 80px; } .controls { flex-wrap: wrap; } .controls p { flex-basis: 100%; margin: 0; } }
+</style>
+
+<nav aria-label="Pages"></nav>
+<main>
+<section id="whole" data-title="The whole thing">
+  <h1>How perpetual works</h1>
+  <p class="lead">You set a goal. A planner splits it into tasks, workers build them, and a verifier accepts or rejects each one, until everything is proven, you stop it, or it needs an answer from you.</p>
+  <p>Each part below goes one layer deeper, so stop whenever you have enough. It describes only what is built. Press <b>Play</b> on any picture to walk through it.</p>
+  <figure id="fig-whole"></figure>
+  <ul>
+    <li><b>Only the store knows the state.</b> Everything else can crash and be started again.</li>
+    <li><b>Only the controller decides.</b> It is ordinary code, with no model in it. Agents work and report, and never talk to each other.</li>
+    <li><b>The page only shows and asks.</b> It draws the recorded events, and stores what you ask for.</li>
+  </ul>
+</section>
+
+<section id="loop" data-title="The engine loop">
+  <h2>The engine loop</h2>
+  <p>The controller asks two questions, twenty times a second: is anything running that should not be, and is anyone free who could be working?</p>
+  <figure id="fig-loop"></figure>
+  <p>It remembers almost nothing between rounds. What it needs to know is in the database, which is why it can be killed and restarted at any point.</p>
+  <h3>One run of one agent</h3>
+  <p>Each started process also gets a small loop of its own.</p>
+  <figure id="fig-run"></figure>
+  <p>The order matters in one place. The process starts first and waits, and gets its brief only once the store confirms that the run is still wanted. A kill that lands in between leaves a process that was never told to do anything.</p>
+  <h3>Who gets which task</h3>
+  <div class="wide"><table>
+    <tr><th>Role</th><th>Picks up</th><th>Is done when</th></tr>
+    <tr><td>Planner</td><td>A new goal</td><td>It is split into tasks, each with a way to prove it</td></tr>
+    <tr><td>Worker</td><td>A task whose prerequisites are all verified</td><td>The work is handed over</td></tr>
+    <tr><td>Verifier</td><td>A task that was handed over</td><td>It is accepted, or sent back with the reason</td></tr>
+  </table></div>
+  <p>Goals take turns: the one with the fewest runs in progress goes first.</p>
+  <p class="code">In the code: <code>Run</code>, <code>step</code> and <code>work</code> in <code>internal/controller/controller.go</code>, and <code>Next</code> in <code>internal/store/store.go</code>.</p>
+</section>
+
+<section id="task" data-title="The life of a task">
+  <h2>The life of a task</h2>
+  <figure id="fig-task"></figure>
+  <p>If a run is lost or fails, its task moves one step back and is tried again. Stopping a goal abandons its unfinished tasks. The legal moves are a table in the database, and a trigger refuses any other, whoever asks.</p>
+  <h3>Why two agents never both count</h3>
+  <p>Suppose your laptop goes to sleep while worker 1 holds a task. When it wakes, nobody knows whether worker 1 is still fine, so the task is given out again. Then worker 1's result arrives after all. Whose counts?</p>
+  <figure id="fig-fence"></figure>
+  <ul>
+    <li>A <b>lease</b> is a hold on a task. It runs out after 15 seconds unless the controller renews it, which it does for as long as the agent's process exists. It handles a harness that stalls.</li>
+    <li>A <b>fence</b> is a number that goes up each time the task changes hands. It handles results that arrive too late.</li>
+  </ul>
+  <p>A lease alone is not enough, because a process that was frozen does not know that its time ran out. The formal model in <code>spec/Lease.tla</code> includes that mistake, and the checker must catch it.</p>
+  <p>An agent that exists but does nothing is a different problem. Today only a time limit of 45 minutes catches it.</p>
+  <h3>State and history cannot disagree</h3>
+  <p>Each change and the event that explains it are written together, or not at all. Tests rebuild every state from the events alone, after random histories, and compare. That is what lets the live page draw everything from events.</p>
+</section>
+
+<section id="stopping" data-title="Stopping">
+  <h2>Stopping</h2>
+  <p>Work stops early for two reasons: you say so, or an agent says so.</p>
+  <h3>You press stop</h3>
+  <figure id="fig-kill"></figure>
+  <p><b>Record first, then end processes.</b> The other way round leaves a gap in which the controller sees a dead agent and starts a new one. <code>perpetual kill</code> does both steps itself, so it works even while the harness is frozen.</p>
+  <p>An agent may start programs of its own, and those can detach. So its environment carries a tag that they inherit, and a kill ends every process with that tag.</p>
+  <h3>An agent stops to ask</h3>
+  <p>If claiming success were the only way out, a stuck agent would claim success. So it can also say that it is stuck, and what it needs.</p>
+  <figure id="fig-stuck"></figure>
+  <p>Stopping is not held against the task. The same question reaches you after three failed attempts. The rules every agent gets, in <code>internal/store/rules.md</code>, say when to stop. They only ask. What enforces them has to be outside the agent.</p>
+</section>
+
+<section id="crashes" data-title="Crashes">
+  <h2>Crashes</h2>
+  <p>Anything can die at any moment. <b>Work already accepted is never lost or redone, and work in progress is simply done again.</b></p>
+  <figure id="fig-crash"></figure>
+  <p>There is no special recovery data. The database holds the state and each change to it is all or nothing, so a restart only deals with the runs that were cut off.</p>
+  <div class="wide"><table>
+    <tr><th>What dies</th><th>What happens</th></tr>
+    <tr><td>An agent</td><td>Its task goes back. That counts as a failure, and three ask you</td></tr>
+    <tr><td>The harness</td><td>Every running task goes back. No failure is counted, because it was not the agent's fault</td></tr>
+    <tr><td>The harness, as you press "Start a goal"</td><td>The page shows an error. Press again and it still counts once</td></tr>
+  </table></div>
+  <p>A test kills the real program 1,000 times at random moments and checks after each that nothing is missing, contradictory, redone or left running. It does not cover power loss.</p>
+</section>
+
+<section id="history" data-title="What was added when">
+  <h2>What was added when</h2>
+  <div class="wide"><table>
+    <tr><th>Pull request</th><th>What it added to the picture</th></tr>
+    <tr><td>1</td><td>An experiment in Python: one agent, one goal, a kill switch. To be deleted</td></tr>
+    <tr><td>2</td><td>The plan. No code</td></tr>
+    <tr><td>3</td><td>The Go core: store, controller, live page, and a scripted team</td></tr>
+    <tr><td>4</td><td>Safety rules in every brief, and an agent can stop and ask you</td></tr>
+    <tr><td>5</td><td>Lanes and arrows: who hands what to whom</td></tr>
+    <tr><td>6</td><td>Crash recovery, proven with random crashes, and no process left behind</td></tr>
+    <tr><td>7 and 8</td><td>These pages</td></tr>
+  </table></div>
+  <p><b>Not built yet:</b> a real model, the sandbox, a budget, signed evidence, merging and deploying. The agents are scripted, so their words and results are made up. <code>PLAN.md</code> has the full design.</p>
+</section>
+</main>
+
+<script>
+"use strict";
+const NS = "http://www.w3.org/2000/svg";
+const svg = (tag, attrs = {}, text) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text !== undefined) n.textContent = text; return n; };
+const group = (cls, key, ...kids) => { const g = svg("g", {class: cls, ...(key && {"data-k": key})}); g.append(...kids); return g; };
+const TIP = {r: "m-9 -5 l9 5 l-9 5 z", l: "m9 -5 l-9 5 l9 5 z", d: "m-5 -9 l5 9 l5 -9 z", u: "m-5 9 l5 -9 l5 9 z"};
+
+function box(key, x, y, w, h, title, sub) {
+  const g = group("box", key, svg("rect", {x, y, width: w, height: h, rx: 8})), lines = title.split("\n"), all = lines.length + (sub ? 1 : 0);
+  [...lines, ...(sub ? [sub] : [])].forEach((t, i) => g.append(svg("text", {x: x + w / 2, y: y + h / 2 + 5 + (i - (all - 1) / 2) * 19, class: i >= lines.length ? "sub" : ""}, t)));
+  return g;
+}
+// d is the line, tip is [x, y, direction], label is [x, y, text, anchor].
+function edge(key, d, tip, label, cls = "") {
+  const g = group("edge " + cls, key, svg("path", {d}), svg("path", {class: "tip", d: `M${tip[0]} ${tip[1]} ${TIP[tip[2]]}`}));
+  if (label) g.append(svg("text", {x: label[0], y: label[1], "text-anchor": label[3] || "middle"}, label[2]));
+  return g;
+}
+// A picture and its story. Shown whole until you press Play or Next.
+function figure(id, title, w, h, parts, steps, keep) {
+  const fig = document.getElementById(id), pic = svg("svg", {viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": title}); pic.append(...parts);
+  const wide = document.createElement("div"); wide.className = "wide"; wide.append(pic);
+  const bar = document.createElement("div"), say = document.createElement("p"); bar.className = "controls"; say.setAttribute("aria-live", "polite");
+  const button = (text, cls, click) => { const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.className = cls; b.onclick = click; return b; };
+  let at = -1, timer = 0;
+  const show = i => {
+    at = i; fig.classList.toggle("stepping", i >= 0); back.disabled = i < 0; say.textContent = i < 0 ? title : `${i + 1} of ${steps.length}. ${steps[i][1]}`;
+    for (const n of pic.querySelectorAll("[data-k]")) {
+      n.classList.toggle("on", i >= 0 && steps[i][0].split(" ").includes(n.dataset.k));
+      n.classList.toggle("seen", i >= 0 && !!keep && steps.slice(0, i).some(s => s[0].split(" ").includes(n.dataset.k)));
+    }
+  };
+  const pause = () => { clearTimeout(timer); timer = 0; play.textContent = "Play"; };
+  const run = () => { if (at + 1 >= steps.length) return pause(); show(at + 1); timer = setTimeout(run, 1400 + 45 * steps[at][1].length); };
+  const play = button("Play", "play", () => { if (timer) return pause(); if (at + 1 >= steps.length) at = -1; play.textContent = "Pause"; run(); });
+  const back = button("Back", "", () => { pause(); show(at - 1); });
+  bar.append(play, back, button("Next", "", () => { pause(); show(at + 1 < steps.length ? at + 1 : -1); }), say); fig.append(wide, bar); show(-1);
+}
+// Messages between a few parties, top to bottom. Each is [from, to, text, story, kind]; from === to is a note.
+function sequence(id, title, who, messages) {
+  const gap = 860 / who.length, x = i => gap * (i + .5), parts = [], steps = []; let y = 84;
+  messages.forEach(([a, b, text, story, kind = ""], i) => {
+    const key = "m" + i;
+    if (a === b) { const w = Math.max(150, text.length * 7.4 + 24); parts.push(group("note", key, svg("rect", {x: x(a) - w / 2, y: y - 6, width: w, height: 30, rx: 5}), svg("text", {x: x(a), y: y + 14}, text))); y += 48; }
+    else { const s = Math.sign(b - a), x1 = x(a) + 4 * s, x2 = x(b) - 5 * s; y += 14; parts.push(edge(key, `M${x1} ${y} H${x2 - 6 * s}`, [x2, y, s > 0 ? "r" : "l"], [(x1 + x2) / 2, y - 8, text], kind)); y += 34; }
+    if (story) steps.push([key, story]); else steps.at(-1)[0] += " " + key;
+  });
+  const lines = who.map((_, i) => svg("line", {class: "life", x1: x(i), x2: x(i), y1: 54, y2: y})), heads = who.map((n, i) => box("", x(i) - 82, 12, 164, 42, n));
+  figure(id, title, 860, y + 10, [...lines, ...heads, ...parts], steps, true);
+}
+
+figure("fig-whole", "The parts, and what passes between them.", 860, 366, [
+  box("you", 20, 40, 150, 64, "You"), box("page", 350, 40, 160, 64, "Live page", "or terminal"), box("store", 350, 220, 160, 74, "Store", "SQLite: state + history"),
+  box("ctl", 20, 220, 170, 74, "Controller", "plain code, no model"), box("agent", 670, 220, 170, 74, "Agent process", "planner, worker, verifier"),
+  edge("ask", "M170 62 H341", [350, 62, "r"], [260, 52, "goal, answer, stop"]), edge("see", "M350 84 H179", [170, 84, "l"], [260, 102, "what is happening"]),
+  edge("save", "M410 104 V211", [410, 220, "d"], [402, 166, "requests", "end"]), edge("events", "M452 220 V113", [452, 104, "u"], [460, 166, "every event, live", "start"]),
+  edge("read", "M190 257 H341", [350, 257, "r"], [268, 247, "reads and records"]),
+  edge("brief", "M105 294 V318 H740 V303", [740, 294, "u"], [430, 312, "a brief"]), edge("report", "M790 294 V348 H70 V303", [70, 294, "u"], [430, 342, "reports"]),
+], [["you ask page", "You ask for something: set a goal, answer a question, or stop."], ["page save store", "The page writes the request into the store. It decides nothing itself."],
+  ["ctl read store", "The controller sees there is work to do."], ["ctl brief agent", "It starts an agent and gives it one brief: everything that agent will ever know."],
+  ["agent report ctl", "The agent reports back. The controller decides whether the report counts, and records it."], ["store events page see you", "Each recorded event appears on your page as it happens."]]);
+
+figure("fig-loop", "One round takes a moment, then it starts again.", 880, 400, [
+  box("clean", 20, 30, 180, 66, "Clean up after\nthe last time"), box("look", 300, 30, 190, 66, "Read who should\nbe running"), box("stale", 610, 30, 220, 66, "Is anything running\nthat should not be?"),
+  box("end", 610, 166, 220, 66, "End its processes"), box("free", 610, 302, 220, 66, "Is an agent free, with\na task for its role?"), box("give", 300, 302, 190, 66, "Give it the task,\nstart its process"), box("wait", 300, 166, 190, 66, "Wait 50 ms"),
+  edge("e1", "M200 63 H291", [300, 63, "r"], [248, 53, "once"]), edge("e2", "M490 63 H601", [610, 63, "r"]), edge("e3", "M720 96 V157", [720, 166, "d"], [730, 132, "yes", "start"]), edge("e4", "M720 232 V293", [720, 302, "d"]),
+  edge("e5", "M830 63 H856 V335 H839", [830, 335, "l"], [848, 262, "no", "end"]), edge("e6", "M610 348 H499", [490, 348, "l"], [550, 366, "yes"]), edge("e7", "M610 320 H550 V199 H499", [490, 199, "l"], [558, 264, "no", "start"]),
+  edge("e8", "M395 302 V241", [395, 232, "u"]), edge("e9", "M395 166 V105", [395, 96, "u"], [385, 136, "again", "end"]),
+], [["clean e1", "Only at the start: end anything a crash left running, and put those tasks back in the queue."], ["look e2", "Ask the store which runs should exist right now."],
+  ["stale e3 end", "Compare that with the processes that do exist. One whose run was stopped, or whose task was given away, is ended."], ["e4 e5 free", "For each free agent, look for a task that suits its role and has nothing left to wait for."],
+  ["e6 give", "If there is one, the store records who holds it, and then the process starts."], ["e7 e8 wait", "Wait a moment, whether or not there was anything to do."], ["e9 look", "And again. Nothing is carried over in memory, so a restart here changes nothing."]]);
+
+sequence("fig-run", "From being given a task to its result.", ["Controller", "Store", "Agent process"], [
+  [0, 1, "a task for a worker?", "The controller asks for work for a free worker."], [1, 0, "task 3, run 7, fence 2", "The store picks a task and records that run 7 holds it, in one step.", "reply"],
+  [0, 2, "start the process", "The process starts, but knows nothing yet."], [0, 1, "is run 7 still wanted?", "You may have pressed stop in the last few milliseconds, so it checks."], [1, 0, "yes", "", "reply"],
+  [0, 2, "the brief", "Only now does the agent learn what to do."], [2, 0, "progress", "It says what it is doing, as often as it likes.", "reply"], [0, 1, "record it, if run 7 holds task 3", "Every report is checked against the store before it counts."],
+  [2, 0, "handed over", "The result arrives.", "reply"], [0, 1, "record it, free the task, end the run", "All three happen together or not at all."], [0, 2, "end it, and all it started", "The process is ended, with anything it left behind."]]);
+
+figure("fig-task", "Every state a task can be in, and what moves it.", 905, 330, [
+  box("ready", 20, 70, 130, 54, "Ready"), box("built", 265, 70, 130, 54, "Being built"), box("handed", 510, 70, 130, 54, "Handed over"), box("checked", 755, 70, 130, 54, "Being checked"),
+  box("verified", 755, 256, 130, 54, "Verified"), box("blocked", 265, 256, 200, 54, "Waiting for you"),
+  edge("t1", "M150 97 H256", [265, 97, "r"], [206, 88, "worker takes it"]), edge("t2", "M395 97 H501", [510, 97, "r"], [451, 88, "handed over"]), edge("t3", "M640 97 H746", [755, 97, "r"], [696, 88, "verifier takes it"]),
+  edge("t4", "M850 124 V247", [850, 256, "d"], [842, 216, "every check passes", "end"]), edge("t5", "M820 70 V28 H85 V61", [85, 70, "d"], [452, 20, "rejected, with the reason"], "bad"),
+  edge("t6", "M330 124 V247", [330, 256, "d"], [322, 192, "stuck, or 3 failures", "end"], "bad"), edge("t7", "M780 124 V166 H430 V247", [430, 256, "d"], [600, 158, "stuck, or 3 failures"], "bad"), edge("t8", "M265 283 H85 V133", [85, 124, "u"], [93, 192, "you answered", "start"]),
+], [["ready", "A task is ready once everything it builds on is verified."], ["t1 built", "A worker takes it. Nobody else can hold it now."], ["t2 handed", "The worker says it is done. That is a claim, not proof."], ["t3 checked", "A verifier takes it, and is not told how the worker did it."],
+  ["t5 ready", "If a check fails, it goes back with the reason, and any worker may take it."], ["t4 verified", "If every check passes, it is verified, and tasks that waited for it become ready."], ["t6 t7 blocked", "An agent that is stuck, or a third failure, hands it to you. Other tasks carry on."], ["t8 ready", "Your answer goes into the next brief, and the work continues."]]);
+
+sequence("fig-fence", "A late result is refused by its number.", ["Worker 1", "Store", "Worker 2"], [
+  [1, 0, "task 3, fence 1", "Worker 1 gets the task, with the number 1."], [1, 1, "everything freezes, and the lease runs out", "Your laptop sleeps. Worker 1's hold on the task expires."], [1, 2, "task 3, fence 2", "The task is given out again, and the number goes up."],
+  [0, 1, "my result, fence 1", "Worker 1 wakes up. It has no idea that its time ran out."], [1, 0, "refused: the fence is 2", "Its number is old, so nothing it says can change anything.", "bad"], [2, 1, "my result, fence 2", "Worker 2 has the current number."], [1, 2, "accepted", "Exactly one result counts.", "reply"]]);
+
+sequence("fig-kill", "First on record, then the processes.", ["You", "Store", "Agent processes"], [
+  [0, 1, "stop", "You press stop, or run perpetual kill."], [1, 1, "cancel the runs, raise the fences, close the goals", "One step, all or nothing. From here nothing can start and no result counts."], [1, 0, "recorded", "The stop is already in force, even if a process is slow to die.", "reply"],
+  [0, 2, "end every process of those runs", "Then every process with the tag of a stopped run is ended, without asking it."]]);
+
+sequence("fig-stuck", "Asking is a good result.", ["Agent", "Controller", "You"], [
+  [0, 1, "I'm stuck, and here is what I need", "The agent cannot finish within the rules, and says so."], [1, 1, "the task waits, the rest carries on", "Only this task stops."], [1, 2, "the question", "It appears at the top of your page."],
+  [2, 1, "your answer", "You answer in your own words."], [1, 0, "the task again, with your answer", "The next agent to take it reads your answer in its brief."]]);
+
+figure("fig-crash", "What a restart does.", 880, 150, [
+  box("die", 10, 40, 140, 70, "The harness dies"), box("kids", 192, 40, 140, 70, "The kernel ends\nits agents"), box("up", 374, 40, 140, 70, "It is started\nagain"), box("sweep", 556, 40, 140, 70, "End what those\nagents left"), box("back", 738, 40, 132, 70, "Put their tasks\nback"),
+  edge("c1", "M150 75 H183", [192, 75, "r"]), edge("c2", "M332 75 H365", [374, 75, "r"]), edge("c3", "M514 75 H547", [556, 75, "r"]), edge("c4", "M696 75 H729", [738, 75, "r"]),
+], [["die", "At any moment, in the middle of anything."], ["c1 kids", "Agents are set up to die with it, so none keeps working unwatched."], ["c2 up", "Nothing was lost: everything accepted is in the database."], ["c3 sweep", "Programs the agents had started may still be there. Their tags give them away."], ["c4 back", "The runs are marked lost and their tasks are ready again. The engine loop carries on."]]);
+
+const nav = document.querySelector("nav"), title = document.createElement("b"); title.textContent = "How it works"; nav.append(title);
+const links = [...document.querySelectorAll("main > section")].map(s => { const a = document.createElement("a"); a.href = "#" + s.id; a.textContent = s.dataset.title; nav.append(a); return a; });
+if (location.protocol.startsWith("http") && location.pathname === "/how") { const a = document.createElement("a"); a.href = "/"; a.textContent = "← Live page"; a.style.marginTop = "18px"; nav.append(a); }
+const mark = () => { const s = [...document.querySelectorAll("main > section")].findLast(s => s.getBoundingClientRect().top < 160) || document.querySelector("section"); for (const a of links) a.hash === "#" + s.id ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"); };
+addEventListener("scroll", mark, {passive: true}); mark();
+</script>

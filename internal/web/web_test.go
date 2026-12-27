@@ -6,11 +6,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/krmayankk/perpetual/docs/architecture"
 	"github.com/krmayankk/perpetual/internal/controller"
 	"github.com/krmayankk/perpetual/internal/store"
 )
@@ -67,6 +70,33 @@ func history(t *testing.T) *store.Store {
 	}
 	do(s.Kill(req(), 1))
 	return s
+}
+
+func TestTheArchitecturePageDrawsEveryPicture(t *testing.T) {
+	chrome, err := exec.LookPath("google-chrome")
+	if err != nil {
+		t.Skip("no browser here to look at the page")
+	}
+	figures := strings.Count(string(architecture.Page), "<figure id=")
+	raw, err := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--user-data-dir="+t.TempDir(),
+		"--virtual-time-budget=1000", "--dump-dom", "file://"+file(t, architecture.Page)).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drawn := strings.Count(string(raw), `role="img"`); figures == 0 || drawn != figures {
+		t.Fatalf("%d of %d pictures drawn", drawn, figures)
+	}
+	if n := strings.Count(string(raw), `href="#`); n != strings.Count(string(architecture.Page), "<section id=") {
+		t.Fatalf("%d links in the contents", n)
+	}
+}
+
+func file(t *testing.T, content []byte) string {
+	path := filepath.Join(t.TempDir(), "page.html")
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // The rule: anything the harness knows can be seen on the page, and agents cannot put HTML there.

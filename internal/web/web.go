@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/krmayankk/perpetual/docs/architecture"
 	"github.com/krmayankk/perpetual/internal/controller"
 	"github.com/krmayankk/perpetual/internal/store"
 )
@@ -21,12 +22,14 @@ var page []byte
 // Handler serves the page, the event stream, the current tables and the owner's commands.
 func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; "+
-			"script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
-		w.Write(page)
-	})
+	for path, html := range map[string][]byte{"GET /{$}": page, "GET /how": architecture.Page} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; "+
+				"script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
+			w.Write(html)
+		})
+	}
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, r *http.Request) {
 		snap, err := s.Snapshot()
 		reply(w, snap, err)
