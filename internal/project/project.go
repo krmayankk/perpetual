@@ -101,6 +101,33 @@ func (p *Projects) Apply(goal int64, base string, patch []byte, message string) 
 	return p.line(goal, []byte(message+"\n"), nil, "commit-tree", tree, "-p", base)
 }
 
+// Add returns a commit that adds files of our own to base. An existing file is replaced.
+func (p *Projects) Add(goal int64, base string, files map[string][]byte, message string) (string, error) {
+	dir, err := os.MkdirTemp("", "perpetual-index")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	index := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
+	if _, err := p.git(goal, nil, index, "read-tree", base); err != nil {
+		return "", err
+	}
+	for name, body := range files {
+		blob, err := p.line(goal, body, nil, "hash-object", "-w", "--stdin")
+		if err != nil {
+			return "", err
+		}
+		if _, err := p.git(goal, nil, index, "update-index", "--add", "--cacheinfo", "100644,"+blob+","+name); err != nil {
+			return "", err
+		}
+	}
+	tree, err := p.line(goal, nil, index, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	return p.line(goal, []byte(message+"\n"), nil, "commit-tree", tree, "-p", base)
+}
+
 // Merge brings work up to date with head. If both changed the same lines it returns those files instead.
 func (p *Projects) Merge(goal int64, head, work, message string) (commit string, conflicts []string, err error) {
 	if base, err := p.line(goal, nil, nil, "merge-base", head, work); err != nil {

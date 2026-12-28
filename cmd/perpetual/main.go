@@ -20,6 +20,7 @@ import (
 	"github.com/krmayankk/perpetual/internal/controller"
 	"github.com/krmayankk/perpetual/internal/door"
 	"github.com/krmayankk/perpetual/internal/fake"
+	"github.com/krmayankk/perpetual/internal/fetch"
 	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
@@ -206,7 +207,7 @@ func serve(home string, args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	c := &controller.Controller{Store: s, Projects: projects, Team: team, Env: []string{"PERPETUAL_PACE=" + pace.String()},
+	c := &controller.Controller{Store: s, Projects: projects, Team: team, Web: fetch.New(), Env: []string{"PERPETUAL_PACE=" + pace.String()},
 		Lease: 15 * time.Second, MaxRun: 45 * time.Minute, Tick: 50 * time.Millisecond}
 	return c.Run(ctx)
 }

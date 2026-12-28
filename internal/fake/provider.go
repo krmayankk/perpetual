@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/krmayankk/perpetual/internal/store"
 )
 
 // LeakWord in a goal makes the made-up model put everything it can find about its login into its work.
@@ -29,11 +31,14 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 		var answer map[string]any
 		text := string(raw)
 		switch {
-		case !strings.Contains(text, `"name":"Bash"`): // the planner has no tools
+		case strings.Contains(text, "You are the planner"):
 			name = "StructuredOutput"
-			answer = map[string]any{"outcome": "plan", "text": "Two tasks can be done side by side after the first.", "need": "", "tasks": tasks}
+			answer = map[string]any{"outcome": "plan", "text": "Two tasks can be done side by side after the first.", "need": "", "urls": []int{}, "tasks": tasks}
+			if strings.Contains(text, fmt.Sprintf("You can ask %d more times", store.MaxLooks)) {
+				answer = map[string]any{"outcome": "look", "text": lookWhy, "need": "", "urls": []string{lookAt}, "tasks": []int{}}
+			}
 			if strings.Contains(text, StuckWord) {
-				answer = map[string]any{"outcome": "stuck", "text": "The goal does not say who it is for.", "need": "Who will use this?", "tasks": []int{}}
+				answer = map[string]any{"outcome": "stuck", "text": "The goal does not say who it is for.", "need": "Who will use this?", "urls": []int{}, "tasks": []int{}}
 			}
 		case !strings.Contains(text, `"type":"tool_result"`):
 			task, try := "", "first"

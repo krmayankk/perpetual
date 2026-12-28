@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS goal (
   id    INTEGER PRIMARY KEY AUTOINCREMENT,
   text  TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'active',
-  head  TEXT NOT NULL DEFAULT ''      -- the commit that holds all verified work
+  head  TEXT NOT NULL DEFAULT '',     -- the commit that holds all verified work
+  web   TEXT NOT NULL DEFAULT ''      -- sites its planner may have pages from: '' is none, '*' is any
 );
 CREATE TABLE IF NOT EXISTS task (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,

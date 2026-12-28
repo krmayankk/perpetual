@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/krmayankk/perpetual/internal/door"
+	"github.com/krmayankk/perpetual/internal/fetch"
 	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
@@ -47,6 +48,7 @@ type Controller struct {
 	Store    *store.Store
 	Projects *project.Projects
 	Team     []Agent
+	Web      Web           // downloads pages for planners
 	Env      []string      // everything the agents' environment contains
 	Lease    time.Duration // a run that cannot renew within this loses its task
 	MaxRun   time.Duration
@@ -55,6 +57,11 @@ type Controller struct {
 	mu   sync.Mutex
 	busy map[string]*process // by agent name
 	wg   sync.WaitGroup
+}
+
+// Web is fetch.Fetcher, or a stand-in for it in tests.
+type Web interface {
+	Get(ctx context.Context, sites string, urls []string) []fetch.Page
 }
 
 type process struct {
@@ -224,8 +231,10 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 	}
 	pid := cmd.Process.Pid
 	var once sync.Once
+	ctx, cancel := context.WithCancel(context.Background()) // for what we do on its behalf
 	p.kill = func() {
 		once.Do(func() {
+			cancel()
 			syscall.Kill(-pid, syscall.SIGKILL) // the whole group
 			stdout.Close()
 		})
@@ -259,7 +268,7 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 	})
 	defer late.Stop()
 
-	why := c.listen(g, files, stdout)
+	why := c.listen(ctx, g, files, stdout)
 	if why == "" {
 		return // it gave its result
 	}
@@ -273,7 +282,7 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 }
 
 // listen applies reports until the result arrives. It returns why the run failed, or "".
-func (c *Controller) listen(g *store.Grant, f *files, out io.Reader) string {
+func (c *Controller) listen(ctx context.Context, g *store.Grant, f *files, out io.Reader) string {
 	lines := bufio.NewScanner(out)
 	lines.Buffer(nil, 32<<20)
 	for lines.Scan() {
@@ -306,6 +315,11 @@ func (c *Controller) listen(g *store.Grant, f *files, out io.Reader) string {
 			return "it lost its task"
 		case err != nil:
 			return err.Error()
+		case r.Type == "look":
+			if err := c.look(ctx, g, f, r); err != nil {
+				return err.Error()
+			}
+			return ""
 		case done:
 			if heads, err := c.Store.Heads(); r.Type == "verdict" && err == nil && heads[g.Goal] == r.Work {
 				if err := c.Projects.Publish(g.Goal, r.Work); err != nil {
@@ -319,6 +333,79 @@ func (c *Controller) listen(g *store.Grant, f *files, out io.Reader) string {
 		return "what it sent is too large"
 	}
 	return "it ended without a result"
+}
+
+// look downloads the pages a planner asked for and puts them into the project.
+//
+// What a planner reads could be written to trick it into sending something out in an address. So it may
+// make up addresses only while it has read nothing. After that, it can only follow links.
+func (c *Controller) look(ctx context.Context, g *store.Grant, f *files, r store.Report) error {
+	pages, err := c.Store.Pages(g.Goal)
+	if err != nil {
+		return err
+	}
+	var links map[string]bool
+	for _, p := range pages {
+		if p.File == "" {
+			continue
+		}
+		if links == nil {
+			links = fetch.Links("", []byte(g.Brief.Goal+"\n"+strings.Join(g.Brief.Notes, "\n")))
+		}
+		text, err := c.Projects.File(g.Goal, f.commit, p.File)
+		if err != nil {
+			return err
+		}
+		maps.Copy(links, fetch.Links(p.URL, text))
+	}
+	var ask []string
+	refused := []fetch.Page{}
+	for _, u := range r.URLs {
+		if links != nil && !links[fetch.Plain(u)] {
+			refused = append(refused, fetch.Page{URL: u, Why: "after the first pages, only links found in them or in the goal can be followed"})
+			continue
+		}
+		ask = append(ask, fetch.Plain(u))
+	}
+	got := c.Web.Get(ctx, g.Brief.Web, ask)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	base := f.commit
+	if base == "" {
+		if base, err = c.Projects.Start(g.Goal); err != nil {
+			return err
+		}
+	}
+	add := map[string][]byte{}
+	for i, p := range got {
+		if p.File != "" {
+			got[i].File = free(p.File, slices.Concat(pages, got[:i]))
+			add[got[i].File] = p.Body
+		}
+	}
+	got = append(got, refused...)
+	list, err := json.MarshalIndent(append(pages, got...), "", "  ")
+	if err != nil {
+		return err
+	}
+	add[fetch.Folder+"/pages.json"] = append(list, '\n')
+	head, err := c.Projects.Add(g.Goal, base, add, "Save web pages for the plan")
+	if err != nil {
+		return err
+	}
+	if err := c.Store.Saved(g, head, got); err != nil {
+		return err
+	}
+	return c.Projects.Publish(g.Goal, head)
+}
+
+// free makes sure that a page does not replace an earlier one.
+func free(file string, pages []fetch.Page) string {
+	for slices.ContainsFunc(pages, func(p fetch.Page) bool { return p.File == file }) {
+		file = fetch.Folder + "/more-" + strings.TrimPrefix(file, fetch.Folder+"/")
+	}
+	return file
 }
 
 // files is what a run works on: a commit, packed for the agent to unpack.
@@ -349,7 +436,11 @@ func (c *Controller) files(g *store.Grant) (*files, error) {
 		return nil, err
 	}
 	if g.Brief.Role == "planner" {
-		return f, nil
+		if g.Head == "" {
+			return f, nil
+		}
+		f.commit = g.Head // pages it asked for
+		return f, c.pack(g, f)
 	}
 	head := g.Head
 	if head == "" {
@@ -374,12 +465,16 @@ func (c *Controller) files(g *store.Grant) (*files, error) {
 	} else if g.Brief.Role == "verifier" {
 		return nil, errors.New("there is nothing to check")
 	}
+	return f, c.pack(g, f)
+}
+
+func (c *Controller) pack(g *store.Grant, f *files) error {
 	packs := filepath.Join(c.Store.Home, "packs")
 	if err := os.MkdirAll(packs, 0o700); err != nil {
-		return nil, err
+		return err
 	}
 	f.pack = filepath.Join(packs, fmt.Sprint(g.Run))
-	return f, c.Projects.Pack(g.Goal, f.commit, f.pack)
+	return c.Projects.Pack(g.Goal, f.commit, f.pack)
 }
 
 func (c *Controller) renew(g *store.Grant, p *process, stop chan struct{}) {
