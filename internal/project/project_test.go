@@ -154,8 +154,15 @@ func TestUnfinishedWorkIsSavedAsItChanges(t *testing.T) {
 		}
 	}
 	time.Sleep(50 * time.Millisecond)
-	stop()
+	stop(true)
 	if n := len(saved); n != 0 {
 		t.Errorf("%d saves without a change", n)
+	}
+	for _, last := range []bool{true, false} {
+		stop = c.Save(time.Hour, func(patch []byte) { saved <- patch })
+		stop(last)
+		if n := len(saved); last && n != 1 || !last && n != 1 {
+			t.Errorf("%d saves after stop(%v)", n, last)
+		}
 	}
 }

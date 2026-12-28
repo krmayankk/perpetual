@@ -554,13 +554,35 @@ type Report struct {
 	Changed string   `json:"changed,omitempty"` // handoff
 	Patch   []byte   `json:"patch,omitempty"`   // handoff, saved: every change to the files
 	Risk    string   `json:"risk,omitempty"`    // handoff
-	Need    string   `json:"need,omitempty"`    // stuck: what would let it carry on
 	Pass    bool     `json:"pass,omitempty"`    // verdict
 	Checks  []Check  `json:"checks,omitempty"`  // verdict
+
+	// stuck: a question for the owner, who should be able to answer it in seconds. Text says why.
+	Problem   string `json:"problem,omitempty"`   // what is in the way, as a headline
+	Need      string `json:"need,omitempty"`      // the question
+	Recommend string `json:"recommend,omitempty"` // the answer it would give itself, ready to be sent
+	Details   string `json:"details,omitempty"`   // the rest, for who wants it
 
 	// The commit that was handed over, or that was checked. We fill this in: an agent cannot.
 	Work  string           `json:"-"`
 	Files []project.Change `json:"-"` // saved: what is in it
+}
+
+// question keeps what the owner reads first short, whatever the agent wrote. What does not fit goes to the details.
+func (r Report) question() body {
+	details := strings.TrimSpace(r.Details)
+	short := func(s string, most int) string {
+		if c := cut(s, most); c != strings.TrimSpace(s) {
+			details = strings.TrimSpace(s + "\n\n" + details)
+			return c
+		}
+		return strings.TrimSpace(s)
+	}
+	recommend := strings.TrimSpace(r.Recommend)
+	if len([]rune(recommend)) > 600 { // it is sent as it is, so half of it will not do
+		details, recommend = strings.TrimSpace("Recommended: "+recommend+"\n\n"+details), ""
+	}
+	return body{"problem": short(r.Problem, 100), "text": short(r.Text, 300), "need": short(r.Need, 300), "recommend": recommend, "details": details}
 }
 
 // About explains a plan to its owner, who may know nothing about the subject.
@@ -615,9 +637,10 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 			if r.Text == "" || r.Need == "" {
 				return fmt.Errorf("%w: say what is in the way and what you need", ErrInvalid)
 			}
-			event := t.emit(e, body{"text": r.Text, "need": r.Need})
+			q := r.question()
+			event := t.emit(e, q)
 			t.endRun(run, "stuck", "", event)
-			t.block(h.goal, h.task, event, r.Text, r.Need)
+			t.block(h.goal, h.task, event, q)
 		case r.Type == "look" && h.role == "planner":
 			// Recorded, and counted, before anything is downloaded. Saved ends the run.
 			var web string
@@ -880,7 +903,8 @@ func (t *tx) strike(goal, task int64, back, cause, why string) {
 	var strikes int64
 	t.get(`UPDATE task SET strikes = strikes + 1 WHERE id = ? RETURNING strikes`, []any{task}, &strikes)
 	if strikes >= maxStrikes {
-		t.block(goal, task, cause, why, "It failed too many times. What should it do differently?")
+		t.block(goal, task, cause, Report{Problem: fmt.Sprintf("It failed %d times", strikes), Text: "Agents tried this step again and again, and it still does not pass.",
+			Need: "What should they do differently?", Details: why}.question())
 		return
 	}
 	event := t.emit(Event{Type: "task.returned", Actor: "controller", Recipient: "controller", Goal: goal, Task: task, Cause: cause},
@@ -889,9 +913,9 @@ func (t *tx) strike(goal, task int64, back, cause, why string) {
 }
 
 // block hands a task to the owner. Everything else carries on.
-func (t *tx) block(goal, task int64, cause, why, need string) {
-	event := t.emit(Event{Type: "task.blocked", Actor: "controller", Recipient: "human", Goal: goal, Task: task, Cause: cause},
-		body{"why": why, "need": need, "state": "blocked"})
+func (t *tx) block(goal, task int64, cause string, question body) {
+	question["why"], question["state"] = question["text"], "blocked"
+	event := t.emit(Event{Type: "task.blocked", Actor: "controller", Recipient: "human", Goal: goal, Task: task, Cause: cause}, question)
 	t.settle(task, "blocked", event)
 }
 
