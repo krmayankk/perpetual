@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -36,7 +38,7 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 		enc.Encode(store.Report{Type: "progress", Text: text})
 		time.Sleep(pace)
 	}
-	if n := len(b.Notes); n > 0 {
+	if n := len(b.Notes); n > 0 && b.Role != "guide" {
 		say("I have your note: " + b.Notes[n-1])
 	}
 	if strings.Contains(b.Goal, StuckWord) && b.Task == plan[1].Title && len(b.Notes) == 0 {
@@ -45,6 +47,28 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 			Need: "May I write a small parser myself instead?"})
 	}
 	switch b.Role {
+	case "guide":
+		say("Looking at how it is going")
+		answer := "This is the demo team, so I follow a script and cannot really understand your question. How it is going:\n\n"
+		for _, line := range strings.Split(b.Status, "\n") {
+			if step, rest, ok := strings.Cut(line, ". "); ok && len(step) < 3 {
+				answer += "- " + rest + "\n"
+			}
+		}
+		if os.Getenv(project.Packed) != "" {
+			if _, err := project.Unpack("."); err != nil {
+				return err
+			}
+		}
+		if _, err := os.Stat("calc.py"); err == nil {
+			say("Trying it")
+			out, err := exec.Command("python3", "calc.py", "2 + 3 * 4").CombinedOutput()
+			if err != nil {
+				return fmt.Errorf("it does not run: %w: %s", err, out)
+			}
+			answer += "\nI just ran it, and this is what it printed:\n\n```\n$ python3 calc.py '2 + 3 * 4'\n" + strings.TrimSpace(string(out)) + "\n```\n"
+		}
+		return enc.Encode(store.Report{Type: "reply", Text: answer})
 	case "planner":
 		say("Reading the goal: " + b.Goal)
 		if b.Web != "" && b.Looked == 0 {
