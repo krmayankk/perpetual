@@ -81,6 +81,15 @@ CREATE TABLE IF NOT EXISTS spend (
   settled INTEGER NOT NULL DEFAULT 0
 );
 
+-- Where a goal's files were published, by its owner.
+CREATE TABLE IF NOT EXISTS publication (
+  goal    INTEGER PRIMARY KEY REFERENCES goal(id),
+  repo    TEXT NOT NULL,             -- owner/name
+  private INTEGER NOT NULL,
+  head    TEXT NOT NULL,             -- the goal's head at that time
+  pushed  TEXT NOT NULL              -- the commit that was sent
+);
+
 -- Every legal state change. The database refuses the rest, whoever asks.
 CREATE TABLE IF NOT EXISTS legal (what TEXT, old TEXT, new TEXT, PRIMARY KEY (what, old, new));
 INSERT OR IGNORE INTO legal VALUES

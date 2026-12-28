@@ -158,6 +158,77 @@ func (p *Projects) Holds(goal int64, commit, text string) (bool, error) {
 	return err == nil, err
 }
 
+// Search lists the files of a commit that match any of the patterns.
+func (p *Projects) Search(goal int64, commit string, patterns []string, where ...string) ([]string, error) {
+	args := []string{"grep", "-a", "-l", "-z", "-E"}
+	for _, x := range patterns {
+		args = append(args, "-e", x)
+	}
+	out, err := p.git(goal, nil, nil, append(append(args, commit, "--"), where...)...)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil, nil
+	}
+	var files []string
+	for _, f := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		files = append(files, strings.TrimPrefix(f, commit+":"))
+	}
+	return files, err
+}
+
+// Snapshot returns a commit with the files of another, without a folder, and with parent as its only
+// history. If that would change nothing it returns parent.
+func (p *Projects) Snapshot(goal int64, commit, parent, without, message, name, mail string) (string, error) {
+	dir, err := os.MkdirTemp("", "perpetual-index")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	index := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
+	if _, err := p.git(goal, nil, index, "read-tree", commit); err != nil {
+		return "", err
+	}
+	drop, err := p.git(goal, nil, index, "ls-files", "-z", "--", without)
+	if err != nil {
+		return "", err
+	}
+	var gone bytes.Buffer
+	for _, f := range bytes.Split(bytes.TrimSuffix(drop, []byte{0}), []byte{0}) {
+		if len(f) > 0 {
+			fmt.Fprintf(&gone, "0 %040d\t%s\x00", 0, f) // mode 0 takes a file out
+		}
+	}
+	if _, err := p.git(goal, gone.Bytes(), index, "update-index", "-z", "--index-info"); err != nil {
+		return "", err
+	}
+	tree, err := p.line(goal, nil, index, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	args := []string{"commit-tree", tree}
+	if parent != "" {
+		if old, err := p.line(goal, nil, nil, "rev-parse", parent+"^{tree}"); err != nil || old == tree {
+			return parent, err
+		}
+		args = append(args, "-p", parent)
+	}
+	return p.line(goal, []byte(message+"\n"), []string{"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + mail, "GIT_COMMITTER_NAME=" + name, "GIT_COMMITTER_EMAIL=" + mail}, args...)
+}
+
+// Push sends one commit to the main branch of a repository elsewhere. It does not force. The token
+// goes through the environment, so that it is on no command line and in no file.
+func (p *Projects) Push(ctx context.Context, goal int64, commit, address, token string) error {
+	cmd := exec.CommandContext(ctx, "git", "--git-dir", p.Path(goal), "-c", "credential.helper=",
+		"-c", `credential.helper=!f() { echo username=x-access-token; echo "password=$PERPETUAL_TOKEN"; }; f`,
+		"push", "-q", address, commit+":refs/heads/main")
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_TERMINAL_PROMPT=0", "PERPETUAL_TOKEN=" + token}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("could not push: %w: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
 // Pack writes a copy of the project at commit, for an agent to unpack.
 func (p *Projects) Pack(goal int64, commit, file string) error {
 	ref := "refs/packs/" + filepath.Base(file)
