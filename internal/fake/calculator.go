@@ -98,6 +98,18 @@ var fixes = map[string]step{
 		"A minus sign now works before any number", "None that I know of"},
 }
 
+// Build does one task of the plan in the current folder.
+func Build(task string, again bool) error {
+	s, ok := work[task]
+	if !ok {
+		return fmt.Errorf("the script has nothing for %q", task)
+	}
+	if fix, known := fixes[task]; again && known {
+		s = fix
+	}
+	return s.build()
+}
+
 // build makes the step's changes to calc.py in the current folder.
 func (s step) build() error {
 	text := calculator

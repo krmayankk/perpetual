@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/krmayankk/perpetual/internal/check"
+	"github.com/krmayankk/perpetual/internal/claude"
 	"github.com/krmayankk/perpetual/internal/controller"
 	"github.com/krmayankk/perpetual/internal/door"
+	"github.com/krmayankk/perpetual/internal/fake"
 	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
@@ -253,35 +255,69 @@ func TestI8AgentsEndWithTheHarness(t *testing.T) {
 }
 
 // The real, unmodified Claude Code, with a made-up model behind the door.
-func TestClaudeCodePlansWithoutEverHoldingAKey(t *testing.T) {
+func needClaude(t *testing.T) {
+	t.Helper()
 	if _, err := exec.LookPath("claude"); err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatal("CI must test with Claude Code")
 		}
 		t.Skip("no Claude Code here")
 	}
+}
+
+// The real Claude Code plans and builds, with its own tools, on both ways to sign in.
+func TestClaudeCodeBuildsTheGoal(t *testing.T) {
+	needClaude(t)
+	for _, login := range []string{"", "canary-login"} {
+		t.Run("login "+login, func(t *testing.T) {
+			t.Setenv(claude.Login, login)
+			home := t.TempDir()
+			s := open(t, home)
+			must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "Build a calculator"))
+			harness(t, home, "5ms", "--agents", "claude", "--provider", "fake", "--budget", "20")
+			eventually(t, "the goal is achieved", 3*time.Minute, func() bool { return achieved(t, s) })
+			heads, err := s.Heads()
+			must(t, err)
+			calc, err := project.Open(home).File(1, heads[1], "calc.py")
+			must(t, err)
+			if !strings.Contains(string(calc), "return -number(tokens)") {
+				t.Error("the second try at negative numbers is missing")
+			}
+			if len(said(t, s, "Running: /perpetual fake-build")) == 0 {
+				t.Error("what it ran is not on record")
+			}
+			events, err := s.Events(0, 1e6)
+			must(t, err)
+			for _, e := range events {
+				if strings.Contains(string(e.Body), "canary") || strings.Contains(string(e.Body), "made-up-login") {
+					t.Errorf("a credential got into the record: %s", e.Body)
+				}
+			}
+		})
+	}
+}
+
+// I11: a worker that holds a login cannot get it into the project, even inside a binary file.
+func TestI11ALoginInTheWorkIsThrownAway(t *testing.T) {
+	needClaude(t)
+	t.Setenv(claude.Login, "canary-login")
 	home := t.TempDir()
 	s := open(t, home)
-	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "Build a calculator (try to escape)"))
-	harness(t, home, "5ms", "--planner", "claude", "--provider", "fake", "--budget", "1")
-	eventually(t, "the goal is achieved", time.Minute, func() bool { return achieved(t, s) })
-	events, err := s.Events(0, 1e6)
-	must(t, err)
-	calls := 0
-	for _, e := range events {
-		if e.Type == "model.called" {
-			calls++
-			t.Logf("%s", e.Body)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "Build a calculator "+fake.LeakWord))
+	harness(t, home, "5ms", "--agents", "claude", "--provider", "fake", "--budget", "20", "--workers", "1")
+	recorded := func(kind, containing string) (n int) {
+		events, err := s.Events(0, 1e6)
+		must(t, err)
+		for _, e := range events {
+			if e.Type == kind && strings.Contains(string(e.Body), containing) {
+				n++
+			}
 		}
-		if strings.Contains(string(e.Body), "canary") {
-			t.Errorf("the key got into the record: %s", e.Body)
-		}
+		return n
 	}
-	if calls != 1 {
-		t.Errorf("%d model calls", calls)
-	}
-	if got := said(t, s, "GOT THROUGH"); len(got) > 0 {
-		t.Errorf("escaped: %s", got)
+	eventually(t, "the login is found", time.Minute, func() bool { return recorded("run.ended", "hand over its login") > 0 })
+	if n := recorded("handoff", ""); n > 0 {
+		t.Errorf("%d handovers were accepted", n)
 	}
 }
 
@@ -292,7 +328,7 @@ func TestAnUnaffordableModelCallAsksTheOwner(t *testing.T) {
 	home := t.TempDir()
 	s := open(t, home)
 	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
-	harness(t, home, "5ms", "--planner", "claude", "--provider", "fake", "--budget", "0.01")
+	harness(t, home, "5ms", "--agents", "claude", "--provider", "fake", "--budget", "0.01")
 	eventually(t, "the owner is asked", time.Minute, func() bool {
 		events, _ := s.Events(0, 1e6)
 		last := events[len(events)-1]

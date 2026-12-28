@@ -38,6 +38,7 @@ type Agent struct {
 	Sandbox *sandbox.Sandbox  `json:"sandbox"` // nil runs it as an ordinary process: scripted agents only
 	Show    map[string]string `json:"-"`       // files it may read, and where it sees them
 	Env     []string          `json:"-"`       // more for its environment
+	Secret  string            `json:"secret"`  // the name of a variable holding a login that it needs, and must never hand over
 	Checks  bool              `json:"checks"`  // it runs each check in a sandbox of its own
 	Door    *door.Door        `json:"door"`    // its way to a model, or nil
 }
@@ -196,6 +197,10 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 			}
 			defer shut()
 		}
+		if a.Secret != "" {
+			env = append(env, a.Secret)
+			files.secret = os.Getenv(a.Secret)
+		}
 		command = a.Sandbox.Command(g.Run, env, a.Command, show, socket)
 		env = append(os.Environ(), mark) // for the docker command itself, not for what runs inside
 	}
@@ -261,7 +266,7 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 	// Its last words may still be on their way. They are all here once it has ended.
 	p.kill()
 	cmd.Wait()
-	if s := stderr.String(); s != "" {
+	if s := stderr.String(); s != "" && !files.leaks([]byte(s)) {
 		why += ": " + s
 	}
 	c.Store.Fail(g.Run, "failed", why) // does nothing if the run was already stopped
@@ -276,12 +281,22 @@ func (c *Controller) listen(g *store.Grant, f *files, out io.Reader) string {
 		if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
 			return "it sent something that is not a report"
 		}
+		if f.leaks(lines.Bytes()) {
+			return leaked
+		}
 		r.Work = f.commit
 		// Nothing changed is fine if its copy held an earlier try: it says that one was right, so check it again.
 		if r.Type == "handoff" && (len(r.Patch) > 0 || !f.tried) {
 			var err error
 			if r.Work, err = c.Projects.Apply(g.Goal, f.commit, r.Patch, g.Brief.Task+"\n\n"+r.Changed); err != nil {
 				return err.Error()
+			}
+			if f.secret != "" { // in the files, because a patch may hold them compressed
+				if found, err := c.Projects.Holds(g.Goal, r.Work, f.secret); err != nil {
+					return err.Error()
+				} else if found {
+					return leaked
+				}
 			}
 		}
 		done, err := c.Store.Accept(g.Run, g.Fence, r)
@@ -308,8 +323,16 @@ func (c *Controller) listen(g *store.Grant, f *files, out io.Reader) string {
 
 // files is what a run works on: a commit, packed for the agent to unpack.
 type files struct {
-	commit, pack, scratch string
-	tried                 bool // the commit holds an earlier try that is not accepted yet
+	commit, pack, scratch, secret string
+	tried                         bool // the commit holds an earlier try that is not accepted yet
+}
+
+const leaked = "it tried to hand over its login, so its work was thrown away"
+
+// leaks looks for the agent's login in what it sent. It finds the login as it is and not in
+// disguise, so it stops accidents and not a determined agent.
+func (f *files) leaks(sent []byte) bool {
+	return f.secret != "" && bytes.Contains(sent, []byte(f.secret))
 }
 
 func (f *files) remove() {

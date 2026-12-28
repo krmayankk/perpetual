@@ -4,8 +4,8 @@ An always-on harness for software engineering agents. Give it goals and the chec
 builds, verifies and keeps going until each goal is proven, stopped or needs your answer.
 
 **Status: early.** The Go core hands tasks between a planner, two workers and a verifier, and shows all of it on a
-live page. The demo team follows a script. What it builds is real, and so are the checks. Claude Code can take the
-planner's place, but has only been tested with a made-up model so far. The handoffs, leases, rejections and kills are real.
+live page. The demo team follows a script. What it builds is real, and so are the checks. Claude Code can
+plan and build instead, but has only been tested with a made-up model so far. The handoffs, leases, rejections and kills are real.
 
 - How it works, in pictures you can step through: "How it works" on the live page, or open
   [`docs/architecture/index.html`](docs/architecture/index.html) in a browser
@@ -36,17 +36,24 @@ Its first try at negative numbers crashes, so you can see the verifier send it b
 Click anything for its details. Put `(get stuck)` in a goal to see an agent stop and ask you something,
 or `(try to escape)` to see one really try to get out of its sandbox.
 
-### With Claude Code as the planner
+### With Claude Code
 
-This runs the real Claude Code in the sandbox, with a made-up model, so it costs nothing:
+This runs the real Claude Code as planner and workers, each in its sandbox, with a made-up model, so it costs nothing:
 
 ```bash
-PERPETUAL_HOME=~/.perpetual-try go run ./cmd/perpetual serve --planner claude --provider fake --budget 1
+PERPETUAL_HOME=~/.perpetual-try go run ./cmd/perpetual serve --agents claude --provider fake --budget 20
 ```
 
-With a real model, put an Anthropic API key in `ANTHROPIC_API_KEY`, leave out `--provider fake`, and use other data, so
-that made-up dollars do not count. `--budget` is the most it may ever spend with that data. It only plans for now:
-nothing builds a real plan yet.
+With a real model, use other data, so that made-up dollars do not count, and sign in as yourself in one of two ways:
+
+| | Your Claude subscription | An Anthropic API key |
+| --- | --- | --- |
+| Set | `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token` | `ANTHROPIC_API_KEY` |
+| Uses | Your plan's limits | Paid credits |
+| The agent can read it | Yes, so prefer a key for goals or code you do not trust | No |
+
+If both are set, the subscription is used. `--budget` is the most that may ever be used with that data, in dollars at list
+prices. Everyone who runs this signs in with their own account.
 
 ## Staying safe
 
@@ -107,7 +114,9 @@ random histories, many agents asking at once, agents that ignore signals, a kill
   read-only system, and no network except one door to its model. A flaw in the Linux kernel could still let code out. Docker runs as an administrator.
 - **The model provider sees what an agent sends.** The door limits where data goes, not what is in it.
 - **Costs use list prices** written in the code on 2026-12-27. Your bill is the truth.
-- **API keys only.** Anthropic's terms do not clearly allow a program to hold a subscription login for an agent.
+- **With a subscription, the agent holds your login.** It can send it only to the model. Work that contains it is thrown
+  away, but a login in disguise would not be recognised.
+- **Not tried with a real model yet.** Claude Code has only run against a made-up one.
 - **Crash recovery is tested by killing processes,** not by cutting the power.
 - **An agent that hangs keeps its task** until a time limit of 45 minutes.
 - **The page has no login.** It listens on this machine only and refuses requests from other sites.
