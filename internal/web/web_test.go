@@ -77,6 +77,9 @@ func history(t *testing.T) *store.Store {
 	for range 3 {
 		do(s.Fail(next("worker").Run, "failed", "crashed"))
 	}
+	do(s.Ask(req(), 1, hostile))
+	report(next("guide"), store.Report{Type: "reply", Text: "**bold " + hostile + "** and `code " + hostile + "`\n\n- one " + hostile + "\n\n```\n$ run " + hostile + "\n```\nThe end * of `it"})
+	do(s.Ask(req(), 1, "never answered"))
 	do(s.Kill(req(), 1))
 	do(s.Published(1, store.Publication{Repo: hostile, Head: "x", Pushed: "x"}, false))
 	do(s.Published(1, store.Publication{Repo: hostile, Head: "x", Pushed: "x"}, true))
@@ -119,7 +122,7 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 	s := history(t)
 	events, _ := s.Events(0, 1000)
 	server := httptest.NewUnstartedServer(nil)
-	real := Handler(s, []controller.Agent{{Name: "planner", Role: "planner"}, {Name: "worker", Role: "worker"}, {Name: "verifier", Role: "verifier"}},
+	real := Handler(s, []controller.Agent{{Name: "planner", Role: "planner"}, {Name: "worker", Role: "worker"}, {Name: "guide", Role: "guide"}, {Name: "verifier", Role: "verifier"}},
 		server.Listener.Addr().(*net.TCPAddr).Port)
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The browser waits for requests to finish, so end the stream after the history.
@@ -129,7 +132,7 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 	})
 	server.Start()
 	t.Cleanup(server.Close) // after the parallel subtests, unlike defer
-	for _, tab := range []string{"record", "conversation", "team", "state", "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier", "files", "plan"} {
+	for _, tab := range []string{"record", "conversation", "team", "state", "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier", "files", "plan", "chat"} {
 		t.Run(tab, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -168,6 +171,12 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 			case "plan":
 				if !strings.Contains(dom, "How it helps you") || !strings.Contains(dom, "Steps, 1 of 2 done") {
 					t.Error("the plan is missing")
+				}
+			case "chat":
+				for _, want := range []string{"<b class=\"\">bold &lt;img", "<code class=\"\">code &lt;img", "$ run &lt;img", ">Copy</button>", "The end * of `it", "Stopped", "To the team: "} {
+					if !strings.Contains(dom, want) {
+						t.Errorf("%q is missing", want)
+					}
 				}
 			case "files":
 				if !strings.Contains(dom, "&lt;img src=x onerror=alert(1)&gt;") || !strings.Contains(dom, "&lt;b&gt;x") {
