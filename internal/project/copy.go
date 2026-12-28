@@ -70,28 +70,32 @@ func (c *Copy) Patch() ([]byte, error) {
 // SaveEvery is how much work an agent can lose at most, if it is cut off.
 const SaveEvery = 10 * time.Second
 
-// Save sends every change so far, now and then, until stop is called. After stop it sends nothing more.
-func (c *Copy) Save(every time.Duration, send func(patch []byte)) (stop func()) {
-	quit, done := make(chan struct{}), make(chan struct{})
+// Save sends every change so far, now and then, until stop is called. After stop it sends nothing
+// more, except what changed since the last time if last is true.
+func (c *Copy) Save(every time.Duration, send func(patch []byte)) (stop func(last bool)) {
+	quit, done := make(chan bool, 1), make(chan struct{})
 	go func() {
 		defer close(done)
 		t := time.NewTicker(every)
 		defer t.Stop()
-		var last []byte
-		for {
+		var sent []byte
+		for end := false; !end; {
 			select {
-			case <-quit:
-				return
+			case last := <-quit:
+				if !last {
+					return
+				}
+				end = true
 			case <-t.C:
 			}
 			// It can fail because a file goes away while we read it. The next time will do.
-			if patch, err := c.Patch(); err == nil && len(patch) > 0 && len(patch) <= maxSave && !bytes.Equal(patch, last) {
-				last = patch
+			if patch, err := c.Patch(); err == nil && len(patch) > 0 && len(patch) <= maxSave && !bytes.Equal(patch, sent) {
+				sent = patch
 				send(patch)
 			}
 		}
 	}()
-	return func() { close(quit); <-done }
+	return func(last bool) { quit <- last; <-done }
 }
 
 const maxSave = 8 << 20 // more than this is build results, and not worth sending again and again

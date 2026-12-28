@@ -59,7 +59,7 @@ func (t *tx) status(goal int64) string {
 	}
 	for _, id := range t.list(`SELECT id FROM task WHERE goal = ? AND kind <> 'ask' AND state = 'blocked' ORDER BY id`, goal) {
 		var title, why, need string
-		t.get(`SELECT t.title, json_extract(e.body, '$.why'), json_extract(e.body, '$.need') FROM task t JOIN event e ON e.id = t.cause WHERE t.id = ?`,
+		t.get(`SELECT t.title, json_extract(e.body, '$.why'), json_extract(e.body, '$.need') || ' ' || coalesce(json_extract(e.body, '$.recommend'), '') FROM task t JOIN event e ON e.id = t.cause WHERE t.id = ?`,
 			[]any{id}, &title, &why, &need)
 		fmt.Fprintf(&b, "\nWaiting for the owner, in %q: %s %s\n", title, cut(why, 1000), cut(need, 1000))
 	}
@@ -93,7 +93,7 @@ func (t *tx) earlier(goal, task int64) (out []string) {
 	return out
 }
 
-// resume returns the last things said about a task whose last run was cut off in the middle, or nothing if
+// resume returns the last things said about a task whose last run did not finish it, or nothing if
 // its files are a finished try.
 func (t *tx) resume(task int64) []string {
 	var run int64
@@ -105,5 +105,5 @@ func (t *tx) resume(task int64) []string {
 	for i := range out {
 		out[i] = cut(out[i], 1000)
 	}
-	return append(out, "(It was cut off here.)")
+	return append(out, "(It stopped here.)")
 }

@@ -298,6 +298,26 @@ func TestClaudeCodeBuildsTheGoal(t *testing.T) {
 	}
 }
 
+func TestAWorkerThatStopsToAskKeepsItsFiles(t *testing.T) {
+	needClaude(t)
+	home := t.TempDir()
+	s := open(t, home)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "Build a calculator "+fake.PauseWord))
+	harness(t, home, "5ms", "--agents", "claude", "--provider", "fake", "--budget", "20")
+	var task int64
+	eventually(t, "it asks", time.Minute, func() bool {
+		events, _ := s.Events(0, 1e6)
+		for _, e := range events {
+			if e.Type == "task.blocked" {
+				task = e.Task
+			}
+		}
+		return task != 0
+	})
+	must(t, s.Answer(store.Request{Source: "t", ID: "a"}, task, "Show up to six."))
+	eventually(t, "the goal is achieved", time.Minute, func() bool { return achieved(t, s) })
+}
+
 // I11: a worker that holds a login cannot get it into the project, even inside a binary file.
 func TestI11ALoginInTheWorkIsThrownAway(t *testing.T) {
 	needClaude(t)

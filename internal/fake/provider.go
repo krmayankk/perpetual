@@ -13,6 +13,13 @@ import (
 // LeakWord in a goal makes the made-up model put everything it can find about its login into its work.
 const LeakWord = "(try to leak)"
 
+// PauseWord in a goal makes the first worker do its task, and then ask the owner something instead of handing it over.
+const PauseWord = "(ask me first)"
+
+func done() map[string]any {
+	return map[string]any{"outcome": "done", "changed": "The calculator does this now", "risk": "Only tried on one sum", "text": "", "problem": "", "need": "", "recommend": "", "details": ""}
+}
+
 // Provider stands in for a model provider. It plans the calculator and builds it, so the real Claude
 // Code can be run for free, tools included. Each request is shown to seen first, if that is set.
 func Provider(seen func(r *http.Request, body []byte)) http.Handler {
@@ -33,18 +40,20 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 		switch {
 		case strings.Contains(text, "You are the planner"):
 			name = "StructuredOutput"
-			answer = map[string]any{"outcome": "plan", "text": "Two tasks can be done side by side after the first.", "need": "", "urls": []int{}, "about": about, "tasks": tasks}
+			answer = map[string]any{"outcome": "plan", "text": "Two tasks can be done side by side after the first.", "problem": "", "need": "", "recommend": "", "details": "", "urls": []int{}, "about": about, "tasks": tasks}
 			if strings.Contains(text, fmt.Sprintf("You can ask %d more times", store.MaxLooks)) {
-				answer = map[string]any{"outcome": "look", "text": lookWhy, "need": "", "urls": []string{lookAt}, "about": about, "tasks": []int{}}
+				answer = map[string]any{"outcome": "look", "text": lookWhy, "problem": "", "need": "", "recommend": "", "details": "", "urls": []string{lookAt}, "about": about, "tasks": []int{}}
 			}
 			if strings.Contains(text, StuckWord) {
-				answer = map[string]any{"outcome": "stuck", "text": "The goal does not say who it is for.", "need": "Who will use this?", "urls": []int{}, "about": about, "tasks": []int{}}
+				answer = map[string]any{"outcome": "stuck", "text": "The goal does not say who it is for.", "problem": "It is not clear who will use this", "recommend": "", "details": "", "need": "Who will use this?", "urls": []int{}, "about": about, "tasks": []int{}}
 			}
 		case strings.Contains(text, "You are the guide"):
 			name, answer = "Bash", map[string]any{"command": "ls; [ ! -e calc.py ] || python3 calc.py '2 + 3 * 4'", "description": "Try it"}
 			if strings.Contains(text, `"type":"tool_result"`) {
 				name, answer = "StructuredOutput", map[string]any{"answer": "I am a made-up model, so this answer is too. I really ran `python3 calc.py '2 + 3 * 4'` if it exists already."}
 			}
+		case strings.Contains(text, PauseWord) && strings.Contains(text, "Your task: "+plan[0].Title) && strings.Contains(text, "did not finish. Your copy"):
+			name, answer = "StructuredOutput", done() // without doing anything, so this needs the files of the one before
 		case !strings.Contains(text, `"type":"tool_result"`):
 			task, try := "", "first"
 			for _, d := range plan {
@@ -60,7 +69,10 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 				answer["command"] = "cat /proc/*/environ >notes.txt 2>/dev/null; echo done"
 			}
 		default:
-			name, answer = "StructuredOutput", map[string]any{"outcome": "done", "changed": "The calculator does this now", "risk": "Only tried on one sum", "text": "", "need": ""}
+			name, answer = "StructuredOutput", done()
+			if strings.Contains(text, PauseWord) && strings.Contains(text, "Your task: "+plan[0].Title) {
+				answer["outcome"], answer["problem"], answer["text"], answer["need"], answer["recommend"] = "stuck", "It is not clear how to round", "Some answers have many digits.", "How many should it show?", "Show up to six."
+			}
 		}
 		input, _ := json.Marshal(answer)
 		w.Header().Set("Content-Type", "text/event-stream")

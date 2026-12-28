@@ -43,8 +43,9 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 	}
 	if strings.Contains(b.Goal, StuckWord) && b.Task == plan[1].Title && len(b.Notes) == 0 {
 		say("Looking for a way to do this within the rules")
-		return enc.Encode(store.Report{Type: "stuck", Text: "The quick way is to download a parser, but I have no network access and should not work around that.",
-			Need: "May I write a small parser myself instead?"})
+		return enc.Encode(store.Report{Type: "stuck", Problem: "It needs something from the internet", Text: "The quick way is to download a ready-made part, but nobody here has internet access.",
+			Need: "May I write that part myself instead?", Recommend: "Yes, write a small one yourself.",
+			Details: "**What I tried:**\n\n- Looked for a parser that is already installed: there is none\n- `pip install` needs the network"})
 	}
 	switch b.Role {
 	case "guide":

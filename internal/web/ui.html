@@ -54,6 +54,10 @@
   .link[aria-current] { font-weight: 700; text-decoration: underline; } .filters .link { display: inline-block; }
   #banner { padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--raise); } #banner:empty { display: none; }
   .ask { padding: 12px 20px; border-bottom: 1px solid var(--line); border-left: 4px solid var(--bad); background: var(--panel); }
+  #alert { color: var(--bad); border-color: var(--bad); font-weight: 600; animation: pulse 1.6s ease-in-out infinite; } #alert[hidden] { display: none; } #alert[aria-expanded=true] { animation: none; }
+  @keyframes pulse { 50% { background: color-mix(in srgb, var(--bad) 28%, var(--panel)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--bad) 22%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { #alert { animation: none; } }
+  #needs { position: fixed; top: 62px; right: 18px; z-index: 5; width: min(560px, calc(100vw - 36px)); max-height: calc(100vh - 90px); overflow: auto; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px #0005; background: var(--panel); } #needs[hidden] { display: none; } .ask h2 { margin: 0 0 4px; font-size: 16px; } .ask p { margin: 4px 0; max-width: 75ch; } .ask .row { display: flex; gap: 8px; margin: 8px 0; } .ask .row button, .ask form button { width: auto; flex: none; } .ask summary { cursor: pointer; margin: 6px 0; } .ask form[hidden] { display: none; }
   .ask form { display: flex; gap: 8px; padding: 8px 0 0; border: 0; } .ask input { flex: 1; min-width: 0; font: inherit; color: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
   nav { display: flex; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--line); }
   nav button { border: 0; background: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 10px 9px; color: var(--dim); }
@@ -105,7 +109,7 @@
   }
 </style>
 
-<header><h1>perpetual</h1><span id="sum" class="dim small"></span><a href="/how">How it works</a><button id="kill" class="stop">Stop everything</button></header>
+<header><h1>perpetual</h1><span id="sum" class="dim small"></span><button id="alert" type="button" aria-expanded="false" aria-controls="needs" hidden></button><a href="/how">How it works</a><button id="kill" class="stop">Stop everything</button></header>
 <aside>
   <div id="goals" aria-label="Goals"></div>
   <form id="form">
@@ -118,7 +122,7 @@
   </form>
 </aside>
 <main>
-  <div><div id="banner" role="status"></div><p id="demo" hidden><b>Demo team.</b> It follows a script and builds the same small calculator whatever you ask for. The files, checks and handovers are real.</p><section id="needs" aria-label="Needs you"></section></div>
+  <div><div id="banner" role="status"></div><p id="demo" hidden><b>Demo team.</b> It follows a script and builds the same small calculator whatever you ask for. The files, checks and handovers are real.</p></div>
   <nav role="tablist"></nav>
   <div id="view"></div>
   <form id="say" hidden>
@@ -127,6 +131,7 @@
   </form>
 </main>
 <dialog id="publish" aria-labelledby="ptitle"></dialog>
+<section id="needs" aria-label="Questions for you" hidden></section>
 <div id="drawer" role="dialog" aria-label="Details" hidden></div>
 
 <script>
@@ -171,7 +176,7 @@ function apply(e) {
     case "pages.saved": task.state = "ready"; break;
     case "handoff": task.state = "submitted"; break;
     case "answer": task.strikes = 0; task.state = b.state; break;
-    case "task.returned": case "task.blocked": task.need = b.need; task.state = b.state; task.strikes = b.strikes ?? task.strikes; task.why = b.why; break;
+    case "task.returned": case "task.blocked": task.ask = b; task.state = b.state; task.strikes = b.strikes ?? task.strikes; task.why = b.why; break;
     case "kill": if (!e.goal) halted = true; break;
     case "publishing": case "published": goal.published = b; break;
     case "release": halted = false; break;
@@ -193,7 +198,7 @@ function words(e) {
     case "model.called": return b.note ? `Model call: ${b.note} (${money(b.micros)})` : `Asked ${b.model}: ${(b.input + b.cache_write + b.cache_read).toLocaleString()} tokens in, ${b.output.toLocaleString()} out, ${money(b.micros)}`;
     case "note": return "Note: " + b.text;
     case "answer": return "Answer: " + b.text;
-    case "stuck": return `I'm stuck. ${b.text} ${b.need}`;
+    case "stuck": return `I'm stuck. ${b.problem ? b.problem + ". " : ""}${b.text} ${b.need}`;
     case "task.added": return b.kind === "ask" ? "A question for the guide" : b.kind === "plan" ? "First job: plan the work" : `New task: ${b.title}`;
     case "run.started": if (b.brief.question) return `Please answer: ${b.brief.question}`; return b.brief.finding ? `Try again: ${b.brief.task}. Last time: ${lastLine(b.brief.finding)}` : `Your job: ${b.brief.task}. Prove that ${b.brief.proof}`;
     case "look": return `Please download ${b.urls.length === 1 ? "this page" : `these ${b.urls.length} pages`}: ${b.urls.join(" , ")}. ${b.text}`;
@@ -204,7 +209,7 @@ function words(e) {
     case "verdict": return (b.pass ? "✓ It works. " : "✗ Rejected. ") + b.checks.map(c => `${c.ok ? "✓" : "✗"} ${c.name}${c.ok ? "" : " → " + lastLine(c.output)}`).join("; ");
     case "task.verified": return `Verified: ${title}`;
     case "task.returned": return `Back in the queue: ${title}. ${lastLine(b.why)}`;
-    case "task.blocked": return `Needs you: ${title}. ${b.why.trim()} ${b.need}`;
+    case "task.blocked": return `Needs you: ${b.problem || title}. ${b.need}`;
     case "run.ended": return b.state === "succeeded" ? "Thanks, that's recorded" : b.state === "stuck" ? "Thanks for stopping. I'll ask." : `Your run is over (${b.state}). ${b.why}`;
     case "goal.achieved": return "Goal achieved. Every task is verified.";
     case "goal.stopped": return "This goal is stopped.";
@@ -553,19 +558,36 @@ function drawDrawer() {
   }
   d.replaceChildren(...out); d.querySelectorAll("button")[focus]?.focus({preventScroll: true}); d.scrollTop = at;
 }
-addEventListener("keydown", e => { if (e.key === "Escape" && drawer) open(null); });
+const showNeeds = on => { $("needs").hidden = !on; $("alert").setAttribute("aria-expanded", on); (on ? $("needs").querySelector("button") : $("alert"))?.focus(); };
+$("alert").onclick = () => showNeeds($("needs").hidden);
+addEventListener("keydown", e => { if (e.key !== "Escape") return; if (!$("needs").hidden) showNeeds(false); else if (drawer) open(null); });
 
 // --- What needs the owner. Boxes stay put while they are open, so a redraw never eats what you are typing. ---
 const asks = new Map;
+function question(t) {
+  const q = t.ask, steps = [...tasks.values()].filter(x => x.goal === t.goal && x.kind === "work"), step = steps.indexOf(t) + 1;
+  // Older questions have no headline, and all of their text in one piece.
+  const details = q.problem ? q.details : [q.why, q.details].filter(Boolean).join("\n\n");
+  const say = text => send({do: "answer", task: t.id, text}), form = el("form"), input = el("input"), own = btn("", "Answer something else", () => { form.hidden = false; own.hidden = true; input.focus(); });
+  input.placeholder = "Your answer"; input.setAttribute("aria-label", `Answer for ${t.title}`);
+  form.append(input, el("button", q.recommend ? "" : "primary", "Send")); form.hidden = !!q.recommend;
+  form.onsubmit = e => { e.preventDefault(); input.value.trim() ? say(input.value.trim()) : input.focus(); };
+  const box = el("div", "ask", "", el("h2", "", `${step ? `Step ${step} is paused` : t.kind === "ask" ? "Your question is waiting" : "Planning is paused"}: ${q.problem || "it needs your answer"}`));
+  if (q.problem) box.append(el("p", "", q.why));
+  box.append(el("p", "", q.need));
+  if (q.recommend) box.append(el("p", "", "", el("b", "", "Recommended: "), q.recommend), el("div", "row", "", btn("primary", "Do that", () => say(q.recommend)), own));
+  box.append(form);
+  if (details) box.append(el("details", "", "", el("summary", "", "Details"), ...md(details)));
+  box.append(el("p", "dim small others"));
+  return box;
+}
 function drawNeeds() {
   for (const t of tasks.values()) {
-    if ((t.state === "blocked") === asks.has(t.id)) continue;
-    if (t.state !== "blocked") { asks.get(t.id).remove(); asks.delete(t.id); continue; }
-    const input = el("input"), form = el("form", "", "", input, el("button", "primary", "Answer and carry on"));
-    input.placeholder = "Your answer"; input.setAttribute("aria-label", `Answer for ${t.title}`);
-    form.onsubmit = e => { e.preventDefault(); input.value.trim() ? send({do: "answer", task: t.id, text: input.value.trim()}) : input.focus(); };
-    const box = el("div", "ask", "", el("b", "", `Needs you: ${t.title}`), el("div", "", t.why.trim()), el("div", "", t.need), el("div", "dim small", `Goal ${t.goal}. Other work carries on.`), form);
-    asks.set(t.id, box); $("needs").append(box);
+    if (t.state !== "blocked") { asks.get(t.id)?.remove(); asks.delete(t.id); continue; }
+    if (!asks.has(t.id)) { asks.set(t.id, question(t)); $("needs").append(asks.get(t.id)); }
+    const others = [...tasks.values()].filter(x => x.goal === t.goal && x !== t && x.kind === "work" && !["verified", "abandoned", "blocked"].includes(x.state));
+    const going = others.some(x => x.state !== "ready" || !waitingFor(x).length);
+    asks.get(t.id).querySelector(".others").textContent = `Goal ${t.goal}, "${t.title}". ` + (going ? "Other steps carry on." : others.length ? "All other steps wait for this one." : "");
   }
 }
 
@@ -576,7 +598,10 @@ function spending() {
 }
 function draw() {
   const busy = [...runs.values()].filter(r => r.state === "running").length, stuck = [...tasks.values()].filter(t => t.state === "blocked").length;
-  $("sum").textContent = `${busy} of ${team.length} agents working, ${team.some(a => a.sandbox) ? "each in its own sandbox" : "not sandboxed"}, ${spending()}` + (stuck ? `, ${stuck} waiting for you` : "");
+  $("sum").textContent = `${busy} of ${team.length} agents working, ${team.some(a => a.sandbox) ? "each in its own sandbox" : "not sandboxed"}, ${spending()}`;
+  if (!stuck) $("needs").hidden = true;
+  $("alert").hidden = !stuck; $("alert").textContent = `${stuck} question${stuck === 1 ? "" : "s"} for you`; $("alert").setAttribute("aria-expanded", !$("needs").hidden);
+  document.title = (stuck ? `(${stuck}) ` : "") + "perpetual";
   $("kill").textContent = halted ? "Let work in again" : "Stop everything"; $("kill").className = halted ? "primary" : "stop";
   $("banner").textContent = halted ? "Everything is stopped. New goals are refused until you let work in again." : "";
   const active = goals.get(chosen)?.state === "active"; $("note").disabled = $("stopgoal").disabled = !active; $("say").hidden = tab !== "chat" || !chosen; $("say").querySelector(".primary").disabled = halted;
@@ -585,7 +610,7 @@ function draw() {
   $("goals").replaceChildren(...[...goals.values()].reverse().map(g => {
     const w = [...tasks.values()].filter(t => t.goal === g.id && t.kind === "work"), done = w.filter(t => t.state === "verified").length;
     const bar = el("div", "bar", "", el("i")); bar.firstChild.style.width = (w.length ? 100 * done / w.length : 0) + "%";
-    return btn("goal" + (g.id === chosen ? " on" : ""), "", () => { chosen = g.id; draw(); }, el("b", "", g.text),
+    return btn("goal" + (g.id === chosen ? " on" : ""), "", () => { chosen = g.id; draw(); }, el("b", "", g.text), ...([...tasks.values()].some(t => t.goal === g.id && t.state === "blocked") ? [el("div", "small bad", "● Has a question for you")] : []),
       el("span", "small " + {achieved: "good", stopped: "bad", active: "dim"}[g.state], {achieved: "Achieved", stopped: "Stopped", active: "Working"}[g.state] + (w.length ? `, ${done} of ${w.length} verified` : ", planning")), bar);
   }));
   if (!goals.size) $("goals").append(el("p", "dim", "No goals yet. Write one below and watch the team pick it up."));

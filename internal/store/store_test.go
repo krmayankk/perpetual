@@ -618,3 +618,32 @@ func TestOlderDataLearnsAboutQuestions(t *testing.T) {
 		s.Close()
 	}
 }
+
+// What the owner reads first is short, whatever an agent writes, and nothing it wrote is lost.
+func TestAQuestionToTheOwnerIsShort(t *testing.T) {
+	long := strings.Repeat("all about engine/tree_test.go ", 100)
+	q := Report{Problem: "4 known failures", Text: long, Need: "Log them?", Recommend: "Log them and carry on.", Details: "more"}.question()
+	if q["problem"] != "4 known failures" || q["recommend"] != "Log them and carry on." || len(q["text"].(string)) > 310 {
+		t.Errorf("%+v", q)
+	}
+	if d := q["details"].(string); !strings.Contains(d, strings.TrimSpace(long)) || !strings.HasSuffix(d, "more") {
+		t.Errorf("details: %s", d)
+	}
+	if q = (Report{Recommend: long}).question(); q["recommend"] != "" || !strings.Contains(q["details"].(string), strings.TrimSpace(long)) {
+		t.Error("half an instruction could be sent")
+	}
+}
+
+func TestAUsedUpBudgetAsksOnceAndIsNotAFailure(t *testing.T) {
+	s := open(t)
+	must(t, s.AddGoal(Request{"t", "1"}, "g"))
+	g := next(t, s, "planner")
+	must(t, s.Fail(g.Run, "failed", "it ended without a result: "+ErrBudget.Error()+": $49 of $50"))
+	if got := state(t, s, "task", g.Task); got != "blocked" {
+		t.Fatal(got)
+	}
+	must(t, s.Answer(Request{"t", "2"}, g.Task, "carry on"))
+	if g = next(t, s, "planner"); g.Brief.Attempt != 1 {
+		t.Errorf("it counted as attempt %d", g.Brief.Attempt)
+	}
+}
