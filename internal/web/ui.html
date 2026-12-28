@@ -36,6 +36,9 @@
   .bar { height: 5px; border-radius: 3px; background: var(--raise); margin-top: 7px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--good); transition: width .4s; }
   form { padding: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
   #view .asked { white-space: pre-wrap; border-left: 3px solid var(--line); padding-left: 12px; } #view h2.big { font-size: 22px; margin-top: 24px; } #view > p { max-width: 75ch; white-space: pre-wrap; }
+  dialog { width: min(520px, 92vw); border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: inherit; padding: 20px; } dialog::backdrop { background: #0008; } dialog h2 { margin-top: 0; }
+  dialog label { display: block; margin: 12px 0 4px; } dialog input[type=text], dialog select { display: block; width: 100%; max-width: none; margin-top: 4px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--raise); color: inherit; font: inherit; } dialog .row { margin-top: 18px; }
+  .where { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
   #sites { width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: inherit; font: inherit; } #sites[hidden] { display: none; }
   textarea { width: 100%; min-height: 62px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
   .row { display: flex; gap: 8px; } .row > * { flex: 1; }
@@ -112,6 +115,7 @@
   <nav role="tablist"></nav>
   <div id="view"></div>
 </main>
+<dialog id="publish" aria-labelledby="ptitle"></dialog>
 <div id="drawer" role="dialog" aria-label="Details" hidden></div>
 
 <script>
@@ -152,6 +156,7 @@ function apply(e) {
     case "answer": task.strikes = 0; task.state = b.state; break;
     case "task.returned": case "task.blocked": task.need = b.need; task.state = b.state; task.strikes = b.strikes ?? task.strikes; task.why = b.why; break;
     case "kill": if (!e.goal) halted = true; break;
+    case "publishing": case "published": goal.published = b; break;
     case "release": halted = false; break;
   }
 }
@@ -184,6 +189,8 @@ function words(e) {
     case "goal.achieved": return "Goal achieved. Every task is verified.";
     case "goal.stopped": return "This goal is stopped.";
     case "kill": return e.goal ? "Stop this goal" : "Stop everything";
+    case "publishing": return `Publish to github.com/${b.repo}`;
+    case "published": return `Published to github.com/${b.repo}, ${b.private ? "private" : "public"}`;
     case "release": return "Let new goals in again";
     case "report.refused": return `Your "${b.was}" was refused: ${b.why}`;
   }
@@ -358,6 +365,31 @@ function drawPlan(view) {
   view.append(el("h2", "", "Why this way"), el("p", "dim", plan.body.text));
 }
 
+// --- Publishing. Only a person can do this, and sees first what would go. ---
+async function offer() {
+  const d = $("publish"), goal = chosen, close = () => d.close(), row = (...k) => el("div", "row", "", ...k), title = el("h2", "", "Publish to GitHub"); title.id = "ptitle";
+  d.replaceChildren(title, el("p", "dim", "Looking at the files")); d.showModal();
+  let o; try { const r = await fetch("/publish?goal=" + goal); o = await r.json(); if (!r.ok) o = {problem: o.error}; } catch { o = {problem: "The harness didn't answer"}; }
+  if (o.problem) return d.replaceChildren(title, el("p", "bad", "This cannot be published: " + o.problem), row(btn("", "Close", close)));
+  const note = el("p", "bad small"), what = [el("p", "", `${o.files.length} file${o.files.length === 1 ? "" : "s"}: ${o.files.slice(0, 12).join(", ")}${o.files.length > 12 ? " and more" : ""}`)];
+  if (o.left_out.length) what.push(el("p", "dim", `Left out: ${o.left_out.length} downloaded web page files, because other people wrote them.`));
+  if (o.actions) what.push(el("p", "bad", "It contains GitHub Actions, which GitHub will run after you publish. Read them first."));
+  let ask = () => ({}), fields = [el("p", "", `They go to github.com/${o.already?.repo}, which is ${o.already?.private ? "private" : "public"}.`)];
+  if (!o.already) {
+    const about = events.findLast(e => e.type === "plan" && e.goal === goal)?.body.about?.name || goals.get(goal).text;
+    const who = el("select"), name = el("input"), open = el("select"); name.type = "text"; name.value = about.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+    for (const a of o.accounts) who.append(new Option(a)); open.append(new Option("Private: only you", ""), new Option("Public: everyone can read it", "1"));
+    fields = [["Account", who], ["Name", name], ["Who can see it", open]].map(([t, x]) => el("label", "", t, x));
+    ask = () => ({account: who.value, name: name.value.trim(), public: !!open.value});
+  }
+  const go = btn("primary", o.already ? "Push" : "Create and publish", async () => {
+    go.disabled = true; note.textContent = ""; go.textContent = "Publishing";
+    if (await send({do: "publish", goal, ...ask()})) return close();
+    note.textContent = $("error").textContent; $("error").textContent = ""; go.disabled = false; go.textContent = "Try again";
+  });
+  d.replaceChildren(title, ...what, ...fields, el("p", "dim small", "Agents wrote these files, so read them first."), note, row(go, btn("", "Cancel", close)));
+}
+
 // --- Files: what the agents built. Contents never change for a commit, so each is fetched once. ---
 const fetched = new Map; let shown = null;
 function get(url, how) {
@@ -376,6 +408,13 @@ function drawFiles(view) {
   if (!last || got?.v && !got.v.files.length) return view.append(el("p", "dim", "Nothing has passed its checks yet."));
   if (!got?.v) return view.append(el("p", "dim", got?.e ?? "Loading"));
   const {files, commit, path} = got.v; if (!files.includes(shown)) shown = files[0];
+  const out = goals.get(chosen).published, where = el("div", "where"); view.append(where);
+  if (!out) where.append(el("span", "", "These files are on this computer only."), btn("", "Publish to GitHub", offer));
+  else {
+    const a = el("a", "", "github.com/" + out.repo); a.href = "https://github.com/" + out.repo; a.target = "_blank"; a.rel = "noopener noreferrer";
+    where.append(a, el("span", "dim", (out.private ? "Private" : "Public") + (out.head === commit ? ", up to date" : ", newer work is here only")));
+    if (out.head !== commit) where.append(btn("", "Push the newer work", offer));
+  }
   const pick = el("div", "filters"); for (const f of files) { const b = btn("link", f, () => { shown = f; draw(); }); if (f === shown) b.setAttribute("aria-current", "true"); pick.append(b); }
   view.append(pick, code(`/file?goal=${chosen}&commit=${commit}&path=${encodeURIComponent(shown)}`),
     el("p", "dim small", "To take a copy: ", el("code", "", `git clone ${path}`), ". It was written by agents, so read it before you run it."));

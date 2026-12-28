@@ -726,6 +726,39 @@ func (s *Store) Clashed(g *Grant, files []string) error {
 	})
 }
 
+// Publication says where a goal's files are on GitHub, and which version.
+type Publication struct {
+	Repo    string `json:"repo"`
+	Private bool   `json:"private"`
+	Head    string `json:"head"`
+	Pushed  string `json:"-"`
+}
+
+// Publication returns nil if the goal is on this computer only.
+func (s *Store) Publication(goal int64) (*Publication, error) {
+	var p Publication
+	err := s.db.QueryRow(`SELECT repo, private, head, pushed FROM publication WHERE goal = ?`, goal).Scan(&p.Repo, &p.Private, &p.Head, &p.Pushed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &p, err
+}
+
+// Published records that the owner publishes a goal's files: first with done false, before they are sent,
+// so that after a crash we know which commit GitHub may have.
+func (s *Store) Published(goal int64, p Publication, done bool) error {
+	return s.write(func(t *tx) error {
+		t.do(`INSERT INTO publication VALUES (?,?,?,?,?) ON CONFLICT (goal) DO UPDATE SET head = excluded.head, pushed = excluded.pushed`,
+			goal, p.Repo, p.Private, p.Head, p.Pushed)
+		kind := "publishing"
+		if done {
+			kind = "published"
+		}
+		t.emit(Event{Type: kind, Actor: "human", Recipient: "controller", Goal: goal}, body{"repo": p.Repo, "private": p.Private, "head": p.Head})
+		return nil
+	})
+}
+
 // Heads lists the commit that holds the verified work of each goal that has any.
 func (s *Store) Heads() (map[int64]string, error) {
 	rows, err := s.db.Query(`SELECT id, head FROM goal WHERE head <> ''`)
