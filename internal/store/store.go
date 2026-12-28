@@ -33,6 +33,7 @@ const (
 	maxStrikes = 3  // then the task waits for a person
 	maxTasks   = 50 // in one plan
 	maxChecks  = 20 // for one task
+	maxReply   = 20_000
 
 	// MaxLooks is how often the planner of one goal may ask for web pages.
 	MaxLooks = 3
@@ -99,7 +100,44 @@ func Open(home string) (*Store, error) {
 			return nil, err
 		}
 	}
+	if err := allowQuestions(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &Store{db, home}, nil
+}
+
+// allowQuestions lets older data hold tasks of the kind "ask". SQLite cannot change a CHECK, so the table
+// is made again, the way https://sqlite.org/lang_altertable.html describes.
+func allowQuestions(db *sql.DB) error {
+	const old = `CHECK (kind IN ('plan', 'work'))`
+	var made string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'task'`).Scan(&made); err != nil || !strings.Contains(made, old) {
+		return err
+	}
+	_, columns, _ := strings.Cut(strings.Replace(made, old, `CHECK (kind IN ('plan', 'work', 'ask'))`, 1), "(")
+	if _, err := db.Exec(`PRAGMA foreign_keys = OFF`); err != nil { // does nothing inside a transaction
+		return err
+	}
+	defer db.Exec(`PRAGMA foreign_keys = ON`)
+	t, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer t.Rollback()
+	for _, step := range []string{`CREATE TABLE task_new (` + columns, `INSERT INTO task_new SELECT * FROM task`, `DROP TABLE task`, `ALTER TABLE task_new RENAME TO task`} {
+		if _, err := t.Exec(step); err != nil {
+			return err
+		}
+	}
+	var broken int
+	if err := t.QueryRow(`SELECT count(*) FROM pragma_foreign_key_check`).Scan(&broken); err != nil || broken > 0 {
+		return errors.Join(err, fmt.Errorf("could not update the data: %d broken references", broken))
+	}
+	if _, err := t.Exec(schema); err != nil { // the rules on the table went with it
+		return err
+	}
+	return t.Commit()
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -253,6 +291,25 @@ func (s *Store) AddNote(r Request, goal int64, text string) error {
 	})
 }
 
+// Ask puts a question about a goal to the guide. Any goal will do, also one that has ended.
+func (s *Store) Ask(r Request, goal int64, text string) error {
+	return s.once(r, func(t *tx) (string, error) {
+		if t.halted() {
+			return "", ErrHalted
+		}
+		var state string
+		if !t.get(`SELECT state FROM goal WHERE id = ?`, []any{goal}, &state) {
+			return "", ErrGone
+		}
+		if text == "" {
+			return "", fmt.Errorf("%w: the question is empty", ErrInvalid)
+		}
+		event := t.emit(Event{Type: "ask", Actor: "human", Recipient: "guide", Goal: goal}, body{"text": text})
+		t.addTask(goal, "ask", Draft{Title: "Answer your question", Proof: text}, event, nil)
+		return event, nil
+	})
+}
+
 // Answer gives the owner's guidance on a blocked task and puts it back to work.
 func (s *Store) Answer(r Request, task int64, text string) error {
 	return s.once(r, func(t *tx) (string, error) {
@@ -284,7 +341,9 @@ func (s *Store) Kill(r Request, goal int64) error {
 		if goal == 0 {
 			t.do(`UPDATE switch SET halted = 1`)
 		}
-		goals := t.list(`SELECT id FROM goal WHERE state = 'active' AND (? = 0 OR id = ?)`, goal, goal)
+		// A goal that has ended may still have a question being answered.
+		goals := t.list(`SELECT id FROM goal g WHERE (? = 0 OR id = ?) AND (state = 'active' OR EXISTS
+		                 (SELECT 1 FROM task WHERE goal = g.id AND state NOT IN ('verified', 'abandoned')))`, goal, goal)
 		if goal != 0 && len(goals) == 0 {
 			return "", ErrGone
 		}
@@ -295,8 +354,15 @@ func (s *Store) Kill(r Request, goal int64) error {
 			}
 			t.do(`UPDATE lease SET run = NULL, fence = fence + 1
 			      WHERE run IS NOT NULL AND task IN (SELECT id FROM task WHERE goal = ?)`, g)
+			for _, task := range t.list(`SELECT id FROM task WHERE goal = ? AND kind = 'ask' AND state NOT IN ('verified', 'abandoned')`, g) {
+				t.emit(Event{Type: "task.stopped", Actor: "controller", Recipient: "human", Goal: g, Task: task, Cause: event}, body{"state": "abandoned"})
+			}
 			t.do(`UPDATE task SET state = 'abandoned', cause = ?
 			      WHERE goal = ? AND state NOT IN ('verified', 'abandoned')`, event, g)
+			var state string
+			if t.get(`SELECT state FROM goal WHERE id = ?`, []any{g}, &state); state != "active" {
+				continue
+			}
 			t.do(`UPDATE goal SET state = 'stopped' WHERE id = ?`, g)
 			t.emit(Event{Type: "goal.stopped", Actor: "controller", Recipient: "human", Goal: g, Cause: event}, body{})
 		}
@@ -328,6 +394,11 @@ type Brief struct {
 	Web     string    `json:"web,omitempty"`     // planner: the sites it may have pages from
 	Looked  int       `json:"looked,omitempty"`  // planner: how often it has asked for pages
 	Rules   string    `json:"rules"`
+
+	// For the guide.
+	Question string   `json:"question,omitempty"`
+	Status   string   `json:"status,omitempty"`  // how the goal is going
+	Earlier  []string `json:"earlier,omitempty"` // the last questions and answers
 }
 
 // Grant is a run that has been given a task.
@@ -344,6 +415,7 @@ var roles = map[string]struct{ from, to, kind string }{
 	"planner":  {"ready", "leased", "plan"},
 	"worker":   {"ready", "leased", "work"},
 	"verifier": {"submitted", "verifying", "work"},
+	"guide":    {"ready", "leased", "ask"},
 }
 
 // Next gives the agent a task to do, or nil if there is none for its role. Goals take turns.
@@ -361,7 +433,7 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 		var cause, checks string
 		if !t.get(`SELECT t.id, t.goal, g.text, t.title, t.proof, t.finding, t.strikes, t.cause, t.checks, t.work, g.head
 		           FROM task t JOIN goal g ON g.id = t.goal
-		           WHERE g.state = 'active' AND t.kind = ? AND t.state = ?
+		           WHERE (g.state = 'active' OR t.kind = 'ask') AND t.kind = ? AND t.state = ?
 		             AND NOT EXISTS (SELECT 1 FROM task_after a JOIN task b ON b.id = a.after
 		                             WHERE a.task = t.id AND b.state <> 'verified')
 		           ORDER BY (SELECT count(*) FROM run r JOIN task o ON o.id = r.task
@@ -388,6 +460,11 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 		if role == "planner" {
 			t.get(`SELECT web FROM goal WHERE id = ?`, []any{goal}, &g.Brief.Web)
 			t.get(`SELECT count(*) FROM event WHERE goal = ? AND type = 'look'`, []any{goal}, &g.Brief.Looked)
+		}
+		if role == "guide" {
+			g.Brief.Question, g.Brief.Proof = g.Brief.Proof, ""
+			g.Brief.Status = t.status(goal)
+			g.Brief.Earlier = t.earlier(goal, g.Task)
 		}
 		if role == "verifier" {
 			g.Brief.Finding = "" // judge the work, not its history
@@ -463,7 +540,7 @@ func (t *tx) held(run, fence int64) (h holding, err error) {
 
 // Report is one message from an agent. It is untrusted: the role decides what it may contain.
 type Report struct {
-	Type    string   `json:"type"` // progress | stuck | look | plan | handoff | verdict
+	Type    string   `json:"type"` // progress | stuck | look | plan | handoff | verdict | reply
 	Text    string   `json:"text,omitempty"`
 	URLs    []string `json:"urls,omitempty"`    // look: pages the planner wants to read first
 	Tasks   []Draft  `json:"tasks,omitempty"`   // plan
@@ -549,6 +626,14 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 			event := t.emit(e, body{"text": r.Text, "changed": r.Changed, "risk": r.Risk, "work": r.Work})
 			t.do(`UPDATE task SET work = ? WHERE id = ?`, r.Work, h.task)
 			t.settle(h.task, "submitted", event)
+			t.endRun(run, "succeeded", "", event)
+		case r.Type == "reply" && h.role == "guide":
+			if strings.TrimSpace(r.Text) == "" || len(r.Text) > maxReply {
+				return fmt.Errorf("%w: an answer has 1 to %d characters", ErrInvalid, maxReply)
+			}
+			e.Recipient = "human"
+			event := t.emit(e, body{"text": r.Text})
+			t.settle(h.task, "verified", event)
 			t.endRun(run, "succeeded", "", event)
 		case r.Type == "verdict" && h.role == "verifier":
 			err = t.verdict(e, h, r)
@@ -684,7 +769,7 @@ func (t *tx) verdict(e Event, h holding, r Report) error {
 	t.settle(h.task, "verified", event)
 	t.emit(Event{Type: "task.verified", Actor: "controller", Recipient: "human", Goal: h.goal, Task: h.task, Cause: event}, body{"head": r.Work})
 	var left int64
-	t.get(`SELECT count(*) FROM task WHERE goal = ? AND state <> 'verified'`, []any{h.goal}, &left)
+	t.get(`SELECT count(*) FROM task WHERE goal = ? AND kind <> 'ask' AND state <> 'verified'`, []any{h.goal}, &left)
 	if left == 0 && t.err == nil {
 		t.do(`UPDATE goal SET state = 'achieved' WHERE id = ?`, h.goal)
 		t.emit(Event{Type: "goal.achieved", Actor: "controller", Recipient: "human", Goal: h.goal, Cause: event}, body{})

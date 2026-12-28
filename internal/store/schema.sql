@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS goal (
 CREATE TABLE IF NOT EXISTS task (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
   goal     INTEGER NOT NULL REFERENCES goal(id),
-  kind     TEXT NOT NULL CHECK (kind IN ('plan', 'work')),
+  kind     TEXT NOT NULL CHECK (kind IN ('plan', 'work', 'ask')),
   title    TEXT NOT NULL,
   proof    TEXT NOT NULL,             -- what must be true for this to be done
   state    TEXT NOT NULL DEFAULT 'ready',

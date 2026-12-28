@@ -487,13 +487,134 @@ func fold(events []Event) map[string]string {
 			}
 		case "run.ended":
 			st[run] = b.State
-		case "plan", "task.verified":
+		case "reply", "plan", "task.verified":
 			st[task] = "verified"
 		case "handoff":
 			st[task] = "submitted"
-		case "task.returned", "task.blocked", "answer", "pages.saved":
+		case "task.returned", "task.blocked", "answer", "pages.saved", "task.stopped":
 			st[task] = b.State
 		}
 	}
 	return st
+}
+
+// next, for tests that expect work.
+func mustNext(t *testing.T, s *Store, role string) *Grant {
+	t.Helper()
+	g, err := s.Next(role, role, time.Minute)
+	if err != nil || g == nil {
+		t.Fatal(role, g, err)
+	}
+	return g
+}
+
+func TestAQuestionIsAnsweredAndChangesNothing(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	n := 0
+	req := func() Request { n++; return Request{"t", fmt.Sprint(n)} }
+	accept := func(g *Grant, r Report) {
+		t.Helper()
+		if _, err := s.Accept(g.Run, g.Fence, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func() (st string) { s.db.QueryRow(`SELECT state FROM goal WHERE id = 1`).Scan(&st); return }
+	if err := s.Ask(req(), 1, "x"); !errors.Is(err, ErrGone) {
+		t.Fatal(err)
+	}
+	s.AddGoal(req(), "g")
+	check := []Command{{Name: "c", Run: "true"}}
+	accept(mustNext(t, s, "planner"), Report{Type: "plan", Text: "because", About: &About{Name: "Thing", What: "w"}, Tasks: []Draft{{Key: "a", Title: "First step", Proof: "p", Checks: check}}})
+	w := mustNext(t, s, "worker")
+	accept(w, Report{Type: "progress", Text: "sawing wood"})
+	s.Ask(req(), 1, "what is going on?")
+	g := mustNext(t, s, "guide")
+	for _, want := range []string{"Thing", "First step: being built", "sawing wood", "$0.00"} {
+		if !strings.Contains(g.Brief.Status, want) {
+			t.Errorf("the guide is not told %q in %s", want, g.Brief.Status)
+		}
+	}
+	if g.Brief.Question != "what is going on?" {
+		t.Errorf("%+v", g.Brief)
+	}
+	for _, r := range []Report{{Type: "handoff", Work: "x"}, {Type: "plan"}, {Type: "verdict", Pass: true}, {Type: "look", URLs: []string{"https://a.b"}}, {Type: "reply", Text: " "}} {
+		if _, err := s.Accept(g.Run, g.Fence, r); !errors.Is(err, ErrInvalid) {
+			t.Errorf("a guide sent %q: %v", r.Type, err)
+		}
+	}
+	accept(g, Report{Type: "reply", Text: "sawing"})
+	if _, err := s.Accept(w.Run, w.Fence, Report{Type: "reply", Text: "x"}); !errors.Is(err, ErrInvalid) {
+		t.Error("a worker answered as the guide")
+	}
+	// A question that is still open does not hold up the goal, and can be asked after it.
+	s.Ask(req(), 1, "second")
+	accept(w, Report{Type: "handoff", Work: "abc"})
+	accept(mustNext(t, s, "verifier"), Report{Type: "verdict", Pass: true, Work: "abc", Checks: []Check{{Name: "c", OK: true}}})
+	if state() != "achieved" {
+		t.Fatal(state())
+	}
+	g = mustNext(t, s, "guide")
+	if len(g.Brief.Earlier) != 1 || !strings.Contains(g.Brief.Earlier[0], "sawing") || !strings.Contains(g.Brief.Status, "git clone") {
+		t.Errorf("%+v", g.Brief)
+	}
+	// Stopping everything also stops an answer about a goal that has ended.
+	if err := s.Kill(req(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Accept(g.Run, g.Fence, Report{Type: "reply", Text: "late"}); !errors.Is(err, ErrStale) {
+		t.Error(err)
+	}
+	if state() != "achieved" {
+		t.Error("an achieved goal became", state())
+	}
+	if err := s.Ask(req(), 1, "x"); !errors.Is(err, ErrHalted) {
+		t.Error(err)
+	}
+	events, _ := s.Events(0, 1000)
+	if st := fold(events); st["goal1"] != "achieved" || st["task4"] != "abandoned" {
+		t.Error(st)
+	}
+}
+
+func TestOlderDataLearnsAboutQuestions(t *testing.T) {
+	home := t.TempDir()
+	s, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.AddGoal(Request{"t", "1"}, "g")
+	mustNext(t, s, "planner")
+	// Make the table as it was.
+	for _, q := range []string{`PRAGMA foreign_keys = OFF`, `PRAGMA writable_schema = ON`,
+		`UPDATE sqlite_master SET sql = replace(sql, '(''plan'', ''work'', ''ask'')', '(''plan'', ''work'')') WHERE name = 'task'`, `PRAGMA writable_schema = OFF`} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	for range 2 { // the second time there is nothing to do
+		if s, err = Open(home); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE task SET state = 'verifying' WHERE id = 1`); err == nil {
+			t.Error("the rules on tasks are gone")
+		}
+		if _, err := s.db.Exec(`INSERT INTO task_after VALUES (1, 99)`); err == nil {
+			t.Error("references are not checked")
+		}
+		var running, kept int
+		s.db.QueryRow(`SELECT count(*) FROM run r JOIN lease l ON l.run = r.id JOIN task t ON t.id = r.task WHERE t.state = 'leased'`).Scan(&running)
+		s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE sql LIKE '%task_new%'`).Scan(&kept)
+		if running != 1 || kept != 0 {
+			t.Error("the data changed", running, kept)
+		}
+		if err := s.Ask(Request{"t", "2"}, 1, "q"); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+	}
 }
