@@ -64,7 +64,7 @@ func history(t *testing.T) *store.Store {
 	do(s.Saved(g, commit, []fetch.Page{{URL: hostile, File: "<b>x", Bytes: 5}, {URL: hostile, Why: hostile}}))
 	g = next("planner")
 	report(g, store.Report{Type: "progress", Text: hostile})
-	report(g, store.Report{Type: "plan", Tasks: []store.Draft{{Key: "a", Title: "A", Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}}, {Key: "b", Title: hostile, Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}, After: []string{"a"}}}})
+	report(g, store.Report{Type: "plan", About: &store.About{Name: hostile, What: hostile, Helps: hostile, Story: "s", Try: "t"}, Tasks: []store.Draft{{Key: "a", Title: "A", Plain: hostile, Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}}, {Key: "b", Title: hostile, Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}, After: []string{"a"}}}})
 	g = next("worker")
 	do(s.Fail(g.Run, "lost", "quiet"))
 	do(s.Refused(g.Run, store.Report{Type: "handoff"}))
@@ -127,7 +127,7 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 	})
 	server.Start()
 	t.Cleanup(server.Close) // after the parallel subtests, unlike defer
-	for _, tab := range []string{"record", "conversation", "team", "state", "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier", "files"} {
+	for _, tab := range []string{"record", "conversation", "team", "state", "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier", "files", "plan"} {
 		t.Run(tab, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -162,6 +162,10 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 					"team/agent/verifier": "Other runs"}[tab]
 				if !strings.Contains(drawer, "<h2 class=\"\">"+want+"</h2>") || strings.Contains(drawer, "undefined") {
 					t.Error("the details are missing or incomplete")
+				}
+			case "plan":
+				if !strings.Contains(dom, "How it helps you") || !strings.Contains(dom, "Steps, 1 of 2 done") {
+					t.Error("the plan is missing")
 				}
 			case "files":
 				if !strings.Contains(dom, "&lt;img src=x onerror=alert(1)&gt;") || !strings.Contains(dom, "&lt;b&gt;x") {

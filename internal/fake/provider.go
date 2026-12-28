@@ -25,7 +25,7 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 		json.Unmarshal(raw, &q)
 		tasks := []map[string]any{}
 		for _, d := range plan {
-			tasks = append(tasks, map[string]any{"key": d.Key, "title": d.Title, "proof": d.Proof, "checks": d.Checks, "after": append([]string{}, d.After...)})
+			tasks = append(tasks, map[string]any{"key": d.Key, "title": d.Title, "plain": d.Plain, "proof": d.Proof, "checks": d.Checks, "after": append([]string{}, d.After...)})
 		}
 		var name string
 		var answer map[string]any
@@ -33,12 +33,12 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 		switch {
 		case strings.Contains(text, "You are the planner"):
 			name = "StructuredOutput"
-			answer = map[string]any{"outcome": "plan", "text": "Two tasks can be done side by side after the first.", "need": "", "urls": []int{}, "tasks": tasks}
+			answer = map[string]any{"outcome": "plan", "text": "Two tasks can be done side by side after the first.", "need": "", "urls": []int{}, "about": about, "tasks": tasks}
 			if strings.Contains(text, fmt.Sprintf("You can ask %d more times", store.MaxLooks)) {
-				answer = map[string]any{"outcome": "look", "text": lookWhy, "need": "", "urls": []string{lookAt}, "tasks": []int{}}
+				answer = map[string]any{"outcome": "look", "text": lookWhy, "need": "", "urls": []string{lookAt}, "about": about, "tasks": []int{}}
 			}
 			if strings.Contains(text, StuckWord) {
-				answer = map[string]any{"outcome": "stuck", "text": "The goal does not say who it is for.", "need": "Who will use this?", "urls": []int{}, "tasks": []int{}}
+				answer = map[string]any{"outcome": "stuck", "text": "The goal does not say who it is for.", "need": "Who will use this?", "urls": []int{}, "about": about, "tasks": []int{}}
 			}
 		case !strings.Contains(text, `"type":"tool_result"`):
 			task, try := "", "first"
