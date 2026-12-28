@@ -467,6 +467,7 @@ type Report struct {
 	Text    string   `json:"text,omitempty"`
 	URLs    []string `json:"urls,omitempty"`    // look: pages the planner wants to read first
 	Tasks   []Draft  `json:"tasks,omitempty"`   // plan
+	About   *About   `json:"about,omitempty"`   // plan
 	Changed string   `json:"changed,omitempty"` // handoff
 	Patch   []byte   `json:"patch,omitempty"`   // handoff: every change to the files
 	Risk    string   `json:"risk,omitempty"`    // handoff
@@ -478,10 +479,20 @@ type Report struct {
 	Work string `json:"-"`
 }
 
+// About explains a plan to its owner, who may know nothing about the subject.
+type About struct {
+	Name  string `json:"name"`
+	What  string `json:"what"`  // what they will get
+	Helps string `json:"helps"` // what it is good for, and for whom
+	Story string `json:"story"` // a small example from real life
+	Try   string `json:"try"`   // how they will use it when it is done
+}
+
 type Draft struct {
 	Key    string    `json:"key"`
 	Title  string    `json:"title"`
-	Proof  string    `json:"proof"`           // for people
+	Plain  string    `json:"plain,omitempty"` // what it adds, for the owner
+	Proof  string    `json:"proof"`           // for the worker
 	Checks []Command `json:"checks"`          // for the verifier: the same, as commands
 	After  []string  `json:"after,omitempty"` // keys of tasks listed earlier
 }
@@ -593,7 +604,7 @@ func (t *tx) plan(e Event, h holding, r Report) error {
 		return fmt.Errorf("%w: a plan needs 1 to %d tasks", ErrInvalid, maxTasks)
 	}
 	ids := map[string]int64{}
-	event := t.emit(e, body{"text": r.Text, "tasks": r.Tasks})
+	event := t.emit(e, body{"text": r.Text, "about": r.About, "tasks": r.Tasks})
 	for _, d := range r.Tasks {
 		if d.Key == "" || d.Title == "" || d.Proof == "" || ids[d.Key] != 0 {
 			return fmt.Errorf("%w: every task needs its own key, a title and a proof", ErrInvalid)
@@ -631,7 +642,7 @@ func (t *tx) addTask(goal int64, kind string, d Draft, cause string, after []int
 		t.do(`INSERT OR IGNORE INTO task_after VALUES (?, ?)`, id, a)
 	}
 	t.emit(Event{Type: "task.added", Actor: "controller", Recipient: "human", Goal: goal, Task: id, Cause: cause},
-		body{"kind": kind, "title": d.Title, "proof": d.Proof, "checks": d.Checks, "after": after})
+		body{"kind": kind, "title": d.Title, "plain": d.Plain, "proof": d.Proof, "checks": d.Checks, "after": after})
 	return id
 }
 

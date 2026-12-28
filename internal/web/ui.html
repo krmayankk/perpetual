@@ -35,6 +35,7 @@
   .goal b { display: block; overflow-wrap: anywhere; }
   .bar { height: 5px; border-radius: 3px; background: var(--raise); margin-top: 7px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--good); transition: width .4s; }
   form { padding: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+  #view .asked { white-space: pre-wrap; border-left: 3px solid var(--line); padding-left: 12px; } #view h2.big { font-size: 22px; margin-top: 24px; } #view > p { max-width: 75ch; white-space: pre-wrap; }
   #sites { width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: inherit; font: inherit; } #sites[hidden] { display: none; }
   textarea { width: 100%; min-height: 62px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
   .row { display: flex; gap: 8px; } .row > * { flex: 1; }
@@ -192,7 +193,7 @@ const tone = e => e.type === "verdict" ? (e.body.pass ? "good" : "bad") : /block
 
 // --- Views ---
 const TABS = {
-  team: ["Team", drawTeam], conversation: ["Conversation", drawConversation], files: ["Files", drawFiles], record: ["Record", drawRecord], state: ["State", drawState],
+  team: ["Team", drawTeam], plan: ["Plan", drawPlan], conversation: ["Conversation", drawConversation], files: ["Files", drawFiles], record: ["Record", drawRecord], state: ["State", drawState],
 };
 for (const [key, [label]] of Object.entries(TABS)) {
   const b = btn("", label, () => { tab = key; remember(); draw(); }); b.role = "tab"; b.dataset.tab = key; document.querySelector("nav").append(b);
@@ -304,7 +305,8 @@ function drawTeam(view) {
   const key = el("p", "dim small key", "", el("i", "swatch"), "handed on", el("i", "swatch back"), "sent back or asked you", el("span", "", "Point at a bar or a task to follow it. Order is exact; long stretches are squeezed."));
   view.append(key);
 
-  const mine = [...tasks.values()].filter(t => t.goal === chosen && t.kind === "work");
+  const mine = [...tasks.values()].filter(t => t.goal === chosen && t.kind === "work"), about = events.findLast(e => e.type === "plan" && e.goal === chosen)?.body.about;
+  if (about?.name) view.append(el("h2", "", about.name), el("p", "", about.what), btn("link", "See what it is for, and the plan", () => { tab = "plan"; remember(); draw(); }));
   if (mine.length) view.append(el("h2", "", "Tasks in goal " + chosen)); else if (chosen) view.append(el("p", "dim", "The planner is working out the tasks."));
   for (const t of mine) {
     const at = {ready: 0, leased: 1, submitted: 2, verifying: 2, verified: 3}[t.state], steps = el("div", "steps");
@@ -340,6 +342,20 @@ function drawRecord(view) {
     const r = el("tr", "", "", ...[e.seq, clock(e.at), e.type, name(e.actor), name(e.to), e.goal, e.task, e.run, byID[e.cause] && `#${byID[e.cause].seq} ${byID[e.cause].type}`].map(v => el("td", "", v ?? "")));
     r.dataset.seq = e.seq; r.tabIndex = 0; r.onclick = () => open({event: e.seq}); r.onkeydown = k => k.key === "Enter" && r.onclick(); return r;
   })));
+}
+
+// --- Plan: what is being built, for someone who did not write it. ---
+function drawPlan(view) {
+  if (!chosen) return view.append(el("p", "dim", "Start a goal to see its plan."));
+  view.append(el("h2", "", "You asked for"), el("p", "asked", goals.get(chosen).text));
+  const plan = events.findLast(e => e.type === "plan" && e.goal === chosen), mine = [...tasks.values()].filter(t => t.goal === chosen && t.kind === "work");
+  if (!plan) return view.append(el("p", "dim", "The planner is still working out what to build."));
+  const a = plan.body.about;
+  if (a?.name) view.append(el("h2", "big", a.name), el("p", "", a.what), ...[["How it helps you", a.helps], ["For example", a.story], ["How you will try it", a.try]].filter(x => x[1]).flatMap(([h, t]) => [el("h2", "", h), el("p", "", t)]));
+  view.append(el("h2", "", `Steps, ${mine.filter(t => t.state === "verified").length} of ${mine.length} done`));
+  mine.forEach((t, i) => view.append(btn("task", "", () => open({task: t.id}), el("div", "", `${t.state === "verified" ? "✓" : i + 1 + "."} ${t.title}`, el("div", "small dim", t.plain || "")),
+    el("span", "small " + (t.state === "verified" ? "good" : t.state === "blocked" ? "bad" : "dim"), {ready: waitingFor(t).length ? "Waits for earlier steps" : "Next", leased: "Being built", submitted: "Being checked", verifying: "Being checked", verified: "Works", blocked: "Needs you", abandoned: "Stopped"}[t.state]))));
+  view.append(el("h2", "", "Why this way"), el("p", "dim", plan.body.text));
 }
 
 // --- Files: what the agents built. Contents never change for a commit, so each is fetched once. ---
@@ -386,9 +402,13 @@ function open(what) { drawer = what; remember(); drawDrawer(); if (what) $("draw
 // The address says what is open, such as #record/event/12, so a reload or a shared link shows the same thing.
 const remember = () => history.replaceState(null, "", "#" + [tab, ...(drawer ? Object.entries(drawer)[0] : [])].join("/"));
 const facts = pairs => { const d = el("dl"); for (const [k, v] of pairs) if (v) d.append(el("dt", "", k), el("dd", "", v)); return d; };
+let drawn = "";
 function drawDrawer() {
   const d = $("drawer"), known = drawer && (drawer.event ? events.some(e => e.seq === drawer.event) : drawer.task ? tasks.has(drawer.task) : drawer.run ? runs.has(drawer.run) : roleOf[drawer.agent]);
-  d.hidden = !known; if (!known) return;
+  d.hidden = !known; if (!known) { drawn = ""; return; }
+  // Only when there is something new, so that nothing moves or loses its selection while you read.
+  const what = JSON.stringify(drawer), news = [what, events.length, [...fetched.values()].filter(Boolean).length].join(); if (news === drawn) return;
+  const at = drawn.startsWith(what + ",") ? d.scrollTop : 0; drawn = news;
   const focus = [...d.querySelectorAll("button")].indexOf(document.activeElement);
   const out = [btn("", "Close", () => open(null))];
   const messages = list => list.map(e => btn("link", `${clock(e.at)}  ${name(e.actor)}: ${words(e)}`, () => open({event: e.seq})));
@@ -417,7 +437,7 @@ function drawDrawer() {
       if (past.length) out.push(el("h2", "", "Other runs"), ...past.map(x => btn("link", `Run ${x.id}: ${x.brief.task} (${x.state})`, () => open({run: x.id}))));
     }
   }
-  d.replaceChildren(...out); d.querySelectorAll("button")[focus]?.focus();
+  d.replaceChildren(...out); d.querySelectorAll("button")[focus]?.focus({preventScroll: true}); d.scrollTop = at;
 }
 addEventListener("keydown", e => { if (e.key === "Escape" && drawer) open(null); });
 
@@ -460,7 +480,7 @@ function draw() {
   const focus = document.activeElement?.closest("#view") && [...view.querySelectorAll("button, input, select, tr")].indexOf(document.activeElement);
   view.replaceChildren(); TABS[tab][1](view);
   view.scrollTop = stick ? view.scrollHeight : top;
-  if (focus >= 0 && focus !== null) view.querySelectorAll("button, input, select, tr")[focus]?.focus();
+  if (focus >= 0 && focus !== null) view.querySelectorAll("button, input, select, tr")[focus]?.focus({preventScroll: true});
   drawDrawer(); drawNeeds();
 }
 const fromHash = () => {

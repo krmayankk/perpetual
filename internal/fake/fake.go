@@ -51,7 +51,7 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 			return enc.Encode(store.Report{Type: "look", Text: lookWhy, URLs: []string{lookAt}})
 		}
 		say("Splitting it into tasks that can each be proved")
-		return enc.Encode(store.Report{Type: "plan", Text: "Two tasks can be done side by side after the first.", Tasks: plan})
+		return enc.Encode(store.Report{Type: "plan", Text: "Two tasks can be done side by side after the first.", About: about, Tasks: plan})
 	case "worker":
 		w, ok := work[b.Task]
 		if fix, known := fixes[b.Task]; known && b.Finding != "" {

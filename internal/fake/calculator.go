@@ -58,13 +58,13 @@ func gives(sum, result string) store.Command {
 }
 
 var plan = []store.Draft{
-	{Key: "sums", Title: "Read a sum and work it out", Proof: "2 + 3 * 4 gives 14",
+	{Key: "sums", Title: "Read a sum and work it out", Plain: "You can type a sum such as 2 + 3 * 4 and get the answer.", Proof: "2 + 3 * 4 gives 14",
 		Checks: []store.Command{gives("2 + 3 * 4", "14"), gives("7 / 2 - 1", "2.5")}},
-	{Key: "brackets", Title: "Handle brackets", Proof: "(2 + 3) * 4 gives 20", After: []string{"sums"},
+	{Key: "brackets", Title: "Handle brackets", Plain: "You can use brackets to say what comes first.", Proof: "(2 + 3) * 4 gives 20", After: []string{"sums"},
 		Checks: []store.Command{gives("(2 + 3) * 4", "20"), gives("2 * (1 + (4 - 2))", "6")}},
-	{Key: "negatives", Title: "Handle negative numbers", Proof: "-5 + 2 gives -3, and 2 * -3 gives -6", After: []string{"sums"},
+	{Key: "negatives", Title: "Handle negative numbers", Plain: "You can use numbers below zero.", Proof: "-5 + 2 gives -3, and 2 * -3 gives -6", After: []string{"sums"},
 		Checks: []store.Command{gives("-5 + 2", "-3"), gives("2 * -3", "-6")}},
-	{Key: "errors", Title: "Explain bad input", Proof: "2 + gives a clear message, not a crash", After: []string{"brackets", "negatives"},
+	{Key: "errors", Title: "Explain bad input", Plain: "If you mistype a sum, it tells you so instead of crashing.", Proof: "2 + gives a clear message, not a crash", After: []string{"brackets", "negatives"},
 		Checks: []store.Command{gives("(2 + -3) * 4", "-4"),
 			{Name: "2 + gives a clear message", Run: `out=$(python3 calc.py '2 +' 2>&1); code=$?; echo "$out"; test $code -eq 2 && test "$out" = "That is not a sum I can read."`}}},
 }
@@ -131,3 +131,7 @@ func (s step) build() error {
 	}
 	return os.WriteFile("calc.py", []byte(text), 0o644)
 }
+
+var about = &store.About{Name: "A small calculator", What: "A program that works out a sum you type.",
+	Helps: "It saves you from working out brackets and the order of a long sum yourself.",
+	Story: "You type (2 + 3) * 4 and it answers 20.", Try: "Open a terminal in the project and run: python3 calc.py \"(2 + 3) * 4\""}
