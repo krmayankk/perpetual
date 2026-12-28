@@ -11,6 +11,7 @@ plan and build instead, but has only been tested with a made-up model so far. Th
   [`docs/architecture/index.html`](docs/architecture/index.html) in a browser
 - [`PLAN.md`](PLAN.md): the design, its rules and the order of work
 - [`docs/GAP.md`](docs/GAP.md): what exists today against that design
+- [`docs/UX.md`](docs/UX.md): what is still awkward to use
 - [`PRIOR_ART.md`](PRIOR_ART.md): what we learned from pstack, Gas Town and others
 - [`docs/adr/`](docs/adr/): decisions, and what we turned down
 

@@ -1,0 +1,32 @@
+# UX gaps: where the page gets in the way
+
+Found by using it on real goals. [`GAP.md`](GAP.md) compares what is built with the plan. This file is only about
+what it is like to use, and is the brief for the re-design.
+
+**The test for all of it:** someone who opens the page knows within ten seconds what is being built, how far it is,
+and whether anything needs them. They never need a terminal or the raw record to find out.
+
+## Open
+
+| # | What happens | What should happen |
+| --- | --- | --- |
+| 1 | A note is never answered. It only reaches agents that start later | You ask "what is going on?" and get an answer in the same place, at any time |
+| 2 | An achieved goal leaves you guessing how to use the result | It shows how, with sample data, and you can run it in the page |
+| 3 | The planner guesses what you want | It goes back and forth with you, using concrete examples, before anything is built |
+| 4 | A plan cannot be accepted, rejected or changed | It can, also while it is being built |
+| 5 | A long goal fills the left side and hides every other project | Each project is a short name with its state, and the full text is one click away |
+| 6 | There is no place to see past projects | A home page lists them all: state, cost, last activity, published or not, and what needs you |
+| 7 | Opening an agent shows the whole goal again, as a wall of text | What it is doing now comes first. What it was told is folded away |
+| 8 | An agent's work is a list of blue lines, with commands squeezed into one paragraph and cut off | It reads like a terminal: each command, its output, and in plain words what it is for, following along live |
+| 9 | During planning, which can take many minutes, the page says only "working out the tasks" | It says what the planner has learned and decided so far |
+| 10 | "Plan the work" looks like the plan, but shows the goal | The request and the plan are clearly two things |
+| 11 | The box for a goal is two lines high | It grows with the text |
+| 12 | A page left open during an upgrade stays old and does not say so | It reloads itself, or says that it is out of date |
+| 13 | At the spending cap, steps fail | Agents wait with their work intact, and you can raise the cap in the page |
+
+## Fixed
+
+| What happened | Fixed by |
+| --- | --- |
+| The details panel jumped to the top whenever something happened | #14 |
+| The plan was written for the workers, and did not say what the result is good for | #14 |
