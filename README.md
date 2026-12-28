@@ -4,7 +4,7 @@ An always-on harness for software engineering agents. Give it goals and the chec
 builds, verifies and keeps going until each goal is proven, stopped or needs your answer.
 
 **Status: early.** The Go core hands tasks between a planner, two workers and a verifier, and shows all of it on a
-live page. The agents are scripted: their words and results are made up. Claude Code can take the
+live page. The demo team follows a script. What it builds is real, and so are the checks. Claude Code can take the
 planner's place, but has only been tested with a made-up model so far. The handoffs, leases, rejections and kills are real.
 
 - How it works, in pictures you can step through: "How it works" on the live page, or open
@@ -22,13 +22,14 @@ Needs Linux, Go and Docker. The first start builds the sandbox image, which take
 go run ./cmd/perpetual serve      # then open http://127.0.0.1:8421
 ```
 
-Start a goal and watch it move. Whatever you ask for, the scripted team builds the same calculator, and the
-verifier rejects one task so you can see it go back.
+Start a goal and watch it move. Whatever you ask for, the scripted team builds the same small calculator.
+Its first try at negative numbers crashes, so you can see the verifier send it back.
 
 | View | Shows |
 | --- | --- |
 | Team | A lane for you and each agent, with an arrow for every handover. Point at a task to follow it |
 | Conversation | Who said what to whom, in plain words |
+| Files | What was built and passed its checks. Click a handover to see what it changed |
 | Record | Every event as stored, and the event that caused it |
 | State | The harness's own tables: tasks, leases, runs, inbox |
 

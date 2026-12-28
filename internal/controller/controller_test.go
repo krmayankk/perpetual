@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/krmayankk/perpetual/internal/controller"
+	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/store"
 )
 
@@ -46,11 +47,17 @@ func must(t *testing.T, err error) {
 	}
 }
 
+// lately is what the last harness under test recorded, to explain a failure.
+var lately func() string
+
 func eventually(t *testing.T, what string, ok func() bool) time.Duration {
 	t.Helper()
 	began := time.Now()
 	for !ok() {
-		if time.Since(began) > 15*time.Second {
+		if time.Since(began) > time.Minute {
+			if lately != nil {
+				t.Log(lately())
+			}
 			t.Fatal("never happened: ", what)
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -80,7 +87,14 @@ func count(t *testing.T, s *store.Store, kind string) (n int) {
 
 // start runs a controller in this process with the given team.
 func start(t *testing.T, s *store.Store, team []controller.Agent, change func(*controller.Controller)) {
-	c := &controller.Controller{Store: s, Team: team, Env: []string{"PERPETUAL_PACE=1ms", "PATH=/usr/bin:/bin"},
+	lately = func() (out string) {
+		events, _ := s.Events(0, 1e6)
+		for _, e := range events[max(0, len(events)-6):] {
+			out += fmt.Sprintf("%d %s %.400s\n", e.Seq, e.Type, e.Body)
+		}
+		return out
+	}
+	c := &controller.Controller{Store: s, Projects: project.Open(s.Home), Team: team, Env: []string{"PERPETUAL_PACE=1ms", "PATH=/usr/bin:/bin"},
 		Lease: 5 * time.Second, MaxRun: time.Minute, Tick: 10 * time.Millisecond}
 	if change != nil {
 		change(c)
@@ -93,7 +107,11 @@ func start(t *testing.T, s *store.Store, team []controller.Agent, change func(*c
 
 func fakes() (team []controller.Agent) {
 	for _, a := range [][2]string{{"planner", "planner"}, {"worker-1", "worker"}, {"worker-2", "worker"}, {"verifier", "verifier"}} {
-		team = append(team, controller.Agent{Name: a[0], Role: a[1], Command: []string{binary, "fake-agent"}})
+		script := "fake-agent"
+		if a[1] == "verifier" {
+			script = "check-agent"
+		}
+		team = append(team, controller.Agent{Name: a[0], Role: a[1], Command: []string{binary, script}})
 	}
 	return team
 }
@@ -111,6 +129,22 @@ func TestAStuckAgentWaitsForTheOwnerWhileOthersCarryOn(t *testing.T) {
 		}
 	}
 	eventually(t, "both goals achieved", func() bool { return count(t, s, "goal.achieved") == 2 })
+}
+
+// A check can fail through no fault of the work. The next worker then finds nothing to change.
+func TestRightWorkThatWasRejectedIsCheckedAgain(t *testing.T) {
+	s := open(t, t.TempDir())
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "one"))
+	team := fakes()
+	once := filepath.Join(t.TempDir(), "once")
+	team[3].Command = []string{"/bin/bash", "-c", `read -r brief
+		if [ ! -e "$1" ]; then touch "$1"; echo '{"type":"verdict","pass":false,"checks":[{"name":"x","ok":false}]}'; exit; fi
+		"$0" check-agent <<<"$brief"`, binary, once}
+	start(t, s, team, nil)
+	eventually(t, "the goal is achieved", func() bool { return count(t, s, "goal.achieved") == 1 })
+	if n := count(t, s, "task.returned"); n != 2 { // the wrong rejection, and the scripted one
+		t.Errorf("%d rejections", n)
+	}
 }
 
 func shell(script string) []controller.Agent {

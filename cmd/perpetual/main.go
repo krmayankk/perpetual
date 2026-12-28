@@ -15,10 +15,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/krmayankk/perpetual/internal/check"
 	"github.com/krmayankk/perpetual/internal/claude"
 	"github.com/krmayankk/perpetual/internal/controller"
 	"github.com/krmayankk/perpetual/internal/door"
 	"github.com/krmayankk/perpetual/internal/fake"
+	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
 	"github.com/krmayankk/perpetual/internal/web"
@@ -43,6 +45,9 @@ func main() {
 	}
 }
 
+// Started by the harness itself, with an empty environment, so without a home.
+var hidden = map[string]bool{"fake-agent": true, "claude-agent": true, "check-agent": true, "check": true, "inside": true}
+
 func run(args []string) error {
 	if len(args) == 0 {
 		fmt.Print(usage)
@@ -51,7 +56,7 @@ func run(args []string) error {
 	home := os.Getenv("PERPETUAL_HOME")
 	if home == "" {
 		user, err := os.UserHomeDir()
-		if err != nil && args[0] != "fake-agent" && args[0] != "claude-agent" && args[0] != "inside" {
+		if err != nil && !hidden[args[0]] {
 			return err
 		}
 		home = filepath.Join(user, ".perpetual")
@@ -68,6 +73,20 @@ func run(args []string) error {
 		return fake.Run(os.Stdin, os.Stdout, pace)
 	case "claude-agent":
 		return claude.Run(os.Stdin, os.Stdout, args[1])
+	case "check-agent":
+		var box *sandbox.Sandbox
+		if len(args) > 1 {
+			self, err := os.Executable()
+			if err == nil {
+				box, err = sandbox.Open(args[1], self)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return check.Agent(os.Stdin, os.Stdout, box)
+	case "check":
+		check.Inside(args[1])
 	case "inside":
 		return sandbox.Inside(args[1:])
 	case "kill":
@@ -146,6 +165,10 @@ func serve(home string, args []string) error {
 	}
 	var team []controller.Agent
 	for _, a := range [][2]string{{"planner", "planner"}, {"worker-1", "worker"}, {"worker-2", "worker"}, {"verifier", "verifier"}} {
+		if a[1] == "verifier" {
+			team = append(team, verifier(self, s.Home, box != nil))
+			continue
+		}
 		team = append(team, controller.Agent{Name: a[0], Role: a[1], Command: command, Sandbox: box})
 	}
 	about := fmt.Sprintf("scripted agents, %s: free, and they always build a calculator", where)
@@ -164,6 +187,7 @@ func serve(home string, args []string) error {
 	if err != nil {
 		return err
 	}
+	projects := project.Open(s.Home)
 	*port = listener.Addr().(*net.TCPAddr).Port
 	server := &http.Server{Handler: web.Handler(s, team, *port), ReadHeaderTimeout: 5 * time.Second}
 	go server.Serve(listener)
@@ -172,9 +196,23 @@ func serve(home string, args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	c := &controller.Controller{Store: s, Team: team, Env: []string{"PERPETUAL_PACE=" + pace.String()},
+	c := &controller.Controller{Store: s, Projects: projects, Team: team, Env: []string{"PERPETUAL_PACE=" + pace.String()},
 		Lease: 15 * time.Second, MaxRun: 45 * time.Minute, Tick: 50 * time.Millisecond}
 	return c.Run(ctx)
+}
+
+// verifier runs as an ordinary process, because it is our own code and starts the sandboxes.
+func verifier(self, home string, sandboxed bool) controller.Agent {
+	a := controller.Agent{Name: "verifier", Role: "verifier", Command: []string{self, "check-agent"}, Checks: sandboxed}
+	if sandboxed {
+		a.Command = append(a.Command, home)
+	}
+	for _, name := range []string{"PATH", "HOME", "XDG_RUNTIME_DIR", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG"} { // to find Docker
+		if v, set := os.LookupEnv(name); set {
+			a.Env = append(a.Env, name+"="+v)
+		}
+	}
+	return a
 }
 
 // realPlanner puts Claude Code in the planner's place, with a door to its model.

@@ -27,6 +27,7 @@ var dockerfile []byte
 const (
 	Binary = "/perpetual"            // this program
 	door   = "/door"                 // the socket that leads out, for agents that have one
+	Files  = "/files"                // its copy of the project, packed
 	Out    = "http://127.0.0.1:8080" // where the agent finds that door
 )
 
@@ -41,6 +42,10 @@ func hash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[
 func Open(home, binary string) (*Sandbox, error) {
 	if out, err := exec.Command("docker", "version", "-f", "{{.Server.Version}}").CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("the sandbox needs Docker, which did not answer: %s", bytes.TrimSpace(out))
+	}
+	// Otherwise code could take over the program that watches it from inside, and end it with success.
+	if raw, _ := os.ReadFile("/proc/sys/kernel/yama/ptrace_scope"); strings.TrimSpace(string(raw)) == "0" || len(raw) == 0 {
+		return nil, errors.New("the sandbox needs the kernel setting kernel.yama.ptrace_scope to be 1 or more")
 	}
 	image := "perpetual-sandbox:" + hash(dockerfile)
 	if exec.Command("docker", "image", "inspect", image).Run() != nil {
@@ -63,7 +68,7 @@ func (s *Sandbox) Command(run int64, env, agent []string, show map[string]string
 		"--network", "none", "--dns", "127.0.0.1", // or Docker copies in the address of our name server
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "512", "--memory", "2g", "--memory-swap", "2g", "--cpus", "2", "--ulimit", "core=0",
-		"--read-only", "--tmpfs", "/tmp:exec,size=512m,mode=1777", "--tmpfs", "/work:exec,size=1g,mode=1777", "-w", "/work", "-e", "HOME=/tmp",
+		"--read-only", "--tmpfs", "/tmp:exec,size=512m,mode=1777", "--tmpfs", fmt.Sprintf("/work:exec,size=1g,mode=700,uid=%d,gid=%d", os.Getuid(), os.Getgid()), "-w", "/work", "-e", "HOME=/tmp",
 		"--mount", "type=bind,readonly,src=" + s.binary + ",dst=" + Binary}
 	for from, to := range show {
 		args = append(args, "--mount", "type=bind,readonly,src="+from+",dst="+to)

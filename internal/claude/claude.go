@@ -24,6 +24,11 @@ const planner = `You are the planner in a team of agents. You split a goal into 
 
 - Each task is a small piece that one worker can finish and that is useful by itself.
 - "proof" says what someone who never saw the work could run or observe to know that it is done. Give exact inputs and outputs where you can.
+- "checks" are commands that decide whether the task is done. Nobody judges it in any other way, so together they must cover the proof.
+  - Each runs by itself with bash, in the top folder of a fresh copy of the project, and passes if it exits with 0. It has 2 minutes.
+  - The machine has bash, git, make, gcc, g++, go, node and python3 with pytest. It has no network, so nothing can be installed or downloaded.
+  - The worker sees the checks but cannot change them. Say in the title or proof every file name, command and output format that they rely on.
+  - They must fail if the work is missing or wrong. Compare real output with expected output, and include an awkward case. Print what was found, to help the worker.
 - "after" lists the keys of tasks that must be finished first. A task may only name tasks listed before it. Leave it empty when work can happen side by side.
 - Use as few tasks as the goal needs, and never more than 12.
 - Do not add anything the goal does not ask for. Pick the technology yourself, and say why in "text", in one or two plain sentences.
@@ -33,8 +38,10 @@ If the goal is unsafe, unlawful, or cannot be planned without an answer from the
 
 const plannerShape = `{"type":"object","additionalProperties":false,"required":["outcome","text","need","tasks"],"properties":{
 "outcome":{"type":"string","enum":["plan","stuck"]},"text":{"type":"string"},"need":{"type":"string"},
-"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["key","title","proof","after"],"properties":{
-"key":{"type":"string"},"title":{"type":"string"},"proof":{"type":"string"},"after":{"type":"array","items":{"type":"string"}}}}}}}`
+"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["key","title","proof","checks","after"],"properties":{
+"key":{"type":"string"},"title":{"type":"string"},"proof":{"type":"string"},
+"checks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","run"],"properties":{"name":{"type":"string"},"run":{"type":"string"}}}},
+"after":{"type":"array","items":{"type":"string"}}}}}}}`
 
 // Run does one brief.
 func Run(in io.Reader, out io.Writer, model string) error {

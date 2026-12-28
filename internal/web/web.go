@@ -13,6 +13,7 @@ import (
 
 	"github.com/krmayankk/perpetual/docs/architecture"
 	"github.com/krmayankk/perpetual/internal/controller"
+	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/store"
 )
 
@@ -34,6 +35,38 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 		snap, err := s.Snapshot()
 		reply(w, snap, err)
 	})
+	// What the agents built. It is sent as plain text, so the browser shows it and never runs it.
+	projects := project.Open(s.Home)
+	mux.HandleFunc("GET /files", func(w http.ResponseWriter, r *http.Request) {
+		goal, _ := strconv.ParseInt(r.FormValue("goal"), 10, 64)
+		heads, err := s.Heads()
+		out := map[string]any{"commit": heads[goal], "files": []string{}, "path": projects.Path(goal)}
+		if err == nil && heads[goal] != "" {
+			out["files"], err = projects.Files(goal, heads[goal])
+		}
+		reply(w, out, err)
+	})
+	text := func(get func(goal int64, commit string, r *http.Request) ([]byte, error)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			goal, _ := strconv.ParseInt(r.FormValue("goal"), 10, 64)
+			raw, err := get(goal, r.FormValue("commit"), r)
+			if err != nil {
+				reply(w, nil, fmt.Errorf("%w: %w", store.ErrGone, err))
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+			if len(raw) > 500_000 {
+				raw = append(raw[:500_000:500_000], "\n(The rest is left out.)"...)
+			}
+			w.Write(raw)
+		}
+	}
+	mux.HandleFunc("GET /file", text(func(goal int64, commit string, r *http.Request) ([]byte, error) {
+		return projects.File(goal, commit, r.FormValue("path"))
+	}))
+	mux.HandleFunc("GET /diff", text(func(goal int64, commit string, _ *http.Request) ([]byte, error) { return projects.Diff(goal, commit) }))
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) { stream(w, r, s, team) })
 	mux.HandleFunc("POST /command", func(w http.ResponseWriter, r *http.Request) {
 		var c struct {

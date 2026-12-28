@@ -32,7 +32,8 @@ INSERT OR IGNORE INTO switch VALUES (1, 0);
 CREATE TABLE IF NOT EXISTS goal (
   id    INTEGER PRIMARY KEY AUTOINCREMENT,
   text  TEXT NOT NULL,
-  state TEXT NOT NULL DEFAULT 'active'
+  state TEXT NOT NULL DEFAULT 'active',
+  head  TEXT NOT NULL DEFAULT ''      -- the commit that holds all verified work
 );
 CREATE TABLE IF NOT EXISTS task (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -43,7 +44,9 @@ CREATE TABLE IF NOT EXISTS task (
   state    TEXT NOT NULL DEFAULT 'ready',
   strikes  INTEGER NOT NULL DEFAULT 0, -- rejections and failed runs so far
   finding  TEXT NOT NULL DEFAULT '',  -- why the last attempt was rejected
-  cause    TEXT NOT NULL REFERENCES event(id) -- the event that put it in this state
+  cause    TEXT NOT NULL REFERENCES event(id), -- the event that put it in this state
+  checks   TEXT NOT NULL DEFAULT '[]', -- commands that must succeed, fixed when it was planned
+  work     TEXT NOT NULL DEFAULT ''    -- the commit that was last handed over
 );
 CREATE TABLE IF NOT EXISTS task_after (
   task  INTEGER NOT NULL REFERENCES task(id),
@@ -58,7 +61,8 @@ CREATE TABLE IF NOT EXISTS run (
   state   TEXT NOT NULL DEFAULT 'running',
   fence   INTEGER NOT NULL,
   started TEXT NOT NULL REFERENCES event(id),
-  pid     INTEGER NOT NULL DEFAULT 0  -- shown to people; processes are found by their tag
+  pid     INTEGER NOT NULL DEFAULT 0, -- shown to people; processes are found by their tag
+  base    TEXT NOT NULL DEFAULT ''    -- the goal's head when the run began
 );
 CREATE TABLE IF NOT EXISTS lease (
   task    INTEGER PRIMARY KEY REFERENCES task(id),
