@@ -435,11 +435,11 @@ func (c *Controller) files(g *store.Grant) (*files, error) {
 	if err := os.MkdirAll(f.scratch, 0o700); err != nil {
 		return nil, err
 	}
-	if g.Brief.Role == "planner" {
+	if g.Brief.Role == "planner" || g.Brief.Role == "guide" {
 		if g.Head == "" {
 			return f, nil
 		}
-		f.commit = g.Head // pages it asked for
+		f.commit = g.Head // for a planner, the pages it asked for
 		return f, c.pack(g, f)
 	}
 	head := g.Head

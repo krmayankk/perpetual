@@ -93,6 +93,8 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 		switch c.Do {
 		case "goal":
 			err = s.AddGoal(req, c.Text, c.Web)
+		case "ask":
+			err = s.Ask(req, c.Goal, c.Text)
 		case "note":
 			err = s.AddNote(req, c.Goal, c.Text)
 		case "answer":

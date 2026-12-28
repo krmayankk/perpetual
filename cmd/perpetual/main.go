@@ -193,7 +193,7 @@ func serve(home string, args []string) error {
 	for i := range *workers {
 		team = append(team, seat(fmt.Sprint("worker-", i+1), "worker"))
 	}
-	team = append(team, verifier(self, s.Home, box != nil))
+	team = append(team, seat("guide", "guide"), verifier(self, s.Home, box != nil))
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
 	if err != nil {
 		return err

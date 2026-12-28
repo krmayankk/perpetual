@@ -40,6 +40,11 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 			if strings.Contains(text, StuckWord) {
 				answer = map[string]any{"outcome": "stuck", "text": "The goal does not say who it is for.", "need": "Who will use this?", "urls": []int{}, "about": about, "tasks": []int{}}
 			}
+		case strings.Contains(text, "You are the guide"):
+			name, answer = "Bash", map[string]any{"command": "ls; [ ! -e calc.py ] || python3 calc.py '2 + 3 * 4'", "description": "Try it"}
+			if strings.Contains(text, `"type":"tool_result"`) {
+				name, answer = "StructuredOutput", map[string]any{"answer": "I am a made-up model, so this answer is too. I really ran `python3 calc.py '2 + 3 * 4'` if it exists already."}
+			}
 		case !strings.Contains(text, `"type":"tool_result"`):
 			task, try := "", "first"
 			for _, d := range plan {

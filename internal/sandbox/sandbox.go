@@ -36,6 +36,9 @@ type Sandbox struct {
 	home, image, binary string
 }
 
+// Label marks the containers of the harness with this home.
+func Label(home string) string { return hash([]byte(home)) }
+
 func hash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:8]) }
 
 // Open checks that Docker works and builds the image the first time. binary is this program.
@@ -64,7 +67,7 @@ func Open(home, binary string) (*Sandbox, error) {
 // socket is the agent's way out, or "".
 func (s *Sandbox) Command(run int64, env, agent []string, show map[string]string, socket string) []string {
 	args := []string{"docker", "run", "-i", "--rm", "--pull", "never", "--log-driver", "none",
-		"--label", "perpetual.home=" + hash([]byte(s.home)), "--label", fmt.Sprint("perpetual.run=", run),
+		"--label", "perpetual.home=" + Label(s.home), "--label", fmt.Sprint("perpetual.run=", run),
 		"--network", "none", "--dns", "127.0.0.1", // or Docker copies in the address of our name server
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "512", "--memory", "2g", "--memory-swap", "2g", "--cpus", "2", "--ulimit", "core=0",
@@ -162,7 +165,7 @@ func Remove(home string, match func(run int64) bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	for {
-		out, err := exec.CommandContext(ctx, "docker", "ps", "-a", "--filter", "label=perpetual.home="+hash([]byte(home)),
+		out, err := exec.CommandContext(ctx, "docker", "ps", "-a", "--filter", "label=perpetual.home="+Label(home),
 			"--format", `{{.ID}} {{.Label "perpetual.run"}}`).Output()
 		if ctx.Err() != nil {
 			return errors.New("the agents were ended, but Docker is not answering, so an empty container may be left")

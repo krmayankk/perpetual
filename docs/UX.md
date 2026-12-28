@@ -10,8 +10,7 @@ and whether anything needs them. They never need a terminal or the raw record to
 
 | # | What happens | What should happen |
 | --- | --- | --- |
-| 1 | A note is never answered. It only reaches agents that start later | You ask "what is going on?" and get an answer in the same place, at any time |
-| 2 | An achieved goal leaves you guessing how to use the result | It shows how, with sample data, and you can run it in the page |
+| 2 | An achieved goal leaves you guessing how to use the result. Since #18 you can ask | It shows how by itself, with sample data, and you can run it in the page |
 | 3 | The planner guesses what you want | It goes back and forth with you, using concrete examples, before anything is built |
 | 4 | A plan cannot be accepted, rejected or changed | It can, also while it is being built |
 | 5 | A long goal fills the left side and hides every other project | Each project is a short name with its state, and the full text is one click away |
@@ -28,5 +27,6 @@ and whether anything needs them. They never need a terminal or the raw record to
 
 | What happened | Fixed by |
 | --- | --- |
+| Nobody answered a note, so there was no way to ask what is going on | #18 |
 | The details panel jumped to the top whenever something happened | #14 |
 | The plan was written for the workers, and did not say what the result is good for | #14 |
