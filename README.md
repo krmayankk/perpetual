@@ -62,6 +62,11 @@ Tick "May download public web pages" when you start a goal, and name the sites i
 ask for pages before it plans, and the harness downloads them into the project's `research` folder. The agents themselves
 stay offline. They do have a browser in the sandbox, to try out what they build.
 
+### Keeping work here, or publishing it
+
+Everything stays on this computer until you press "Publish to GitHub" in Files. It needs the `gh` command, signed in. You see
+what would go first. The repository is private unless you choose otherwise, and newer work waits until you press Push.
+
 ## Staying safe
 
 "Always on" does not mean "at any cost". Every agent gets [the same rules](internal/store/rules.md) with every task:

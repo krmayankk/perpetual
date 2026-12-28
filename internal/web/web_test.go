@@ -78,6 +78,8 @@ func history(t *testing.T) *store.Store {
 		do(s.Fail(next("worker").Run, "failed", "crashed"))
 	}
 	do(s.Kill(req(), 1))
+	do(s.Published(1, store.Publication{Repo: hostile, Head: "x", Pushed: "x"}, false))
+	do(s.Published(1, store.Publication{Repo: hostile, Head: "x", Pushed: "x"}, true))
 	return s
 }
 

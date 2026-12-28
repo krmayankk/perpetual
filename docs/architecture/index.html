@@ -157,8 +157,11 @@
     <tr><td>They changed the same lines</td><td>The second goes back to a worker, to do it again on top of the first. It does not count as a failure</td></tr>
     <tr><td>Other work lands while the checks run</td><td>The checks run again, because nobody has tried the two together</td></tr>
   </table></div>
+  <h3>Where it lives</h3>
+  <p>On this computer only, until you press Publish. You then choose the account, the name and who can see it, and private is the default. What goes is one new commit with the current files. Earlier versions stay here, and so do web pages that were saved for research. It stops if a file seems to hold a password or key, and never overwrites anything on GitHub. Agents have no way to press the button.</p>
   <h3>What it does not do</h3>
   <ul>
+    <li>The search for passwords and keys knows the common kinds only.</li>
     <li>The checks are only as good as the planner makes them. A second look by an independent agent is not built yet.</li>
     <li>Every goal starts from nothing. Working on a repository you already have is not built yet.</li>
   </ul>
@@ -237,6 +240,7 @@
     <tr><td>12</td><td>Claude Code as the builder, on a subscription or an API key</td></tr>
     <tr><td>13</td><td>Web pages for the planner, and a browser in the sandbox</td></tr>
     <tr><td>14</td><td>The plan in plain words: what you will get, and what it is good for</td></tr>
+    <tr><td>15</td><td>Publishing a project to GitHub</td></tr>
   </table></div>
   <p><b>Not built yet:</b> signed evidence and deploying. Unless you choose Claude Code, the agents follow a script. What they build is real, and so are the checks. <code>PLAN.md</code> has the full design.</p>
 </section>

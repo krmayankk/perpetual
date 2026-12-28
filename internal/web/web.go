@@ -3,6 +3,7 @@
 package web
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/krmayankk/perpetual/docs/architecture"
 	"github.com/krmayankk/perpetual/internal/controller"
 	"github.com/krmayankk/perpetual/internal/project"
+	"github.com/krmayankk/perpetual/internal/publish"
 	"github.com/krmayankk/perpetual/internal/store"
 )
 
@@ -67,12 +69,20 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 		return projects.File(goal, commit, r.FormValue("path"))
 	}))
 	mux.HandleFunc("GET /diff", text(func(goal int64, commit string, _ *http.Request) ([]byte, error) { return projects.Diff(goal, commit) }))
+	github := &publish.GitHub{Store: s, Projects: projects}
+	mux.HandleFunc("GET /publish", func(w http.ResponseWriter, r *http.Request) {
+		goal, _ := strconv.ParseInt(r.FormValue("goal"), 10, 64)
+		offer, err := github.Look(r.Context(), goal)
+		reply(w, offer, err)
+	})
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) { stream(w, r, s, team) })
 	mux.HandleFunc("POST /command", func(w http.ResponseWriter, r *http.Request) {
 		var c struct {
-			ID, Do, Text string
-			Web          string // sites the planner may have pages from
-			Goal, Task   int64
+			ID, Do, Text  string
+			Web           string // sites the planner may have pages from
+			Goal, Task    int64
+			Account, Name string // publish
+			Public        bool   // publish: only if it says so
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&c); err != nil || c.ID == "" {
 			reply(w, nil, fmt.Errorf("%w: a command needs an id", store.ErrInvalid))
@@ -91,6 +101,8 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 			if err = s.Kill(req, c.Goal); err == nil {
 				err = controller.EndCancelled(s)
 			}
+		case "publish":
+			err = github.Publish(context.WithoutCancel(r.Context()), c.Goal, c.Account, c.Name, !c.Public)
 		case "release":
 			err = s.Release(req)
 		default:
