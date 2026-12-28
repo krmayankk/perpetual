@@ -81,6 +81,7 @@
   @media (prefers-reduced-motion: reduce) { .dot { display: none; } }
   h2 { font-size: 15px; margin: 28px 0 10px; }
   .task { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(240px, 380px); gap: 14px; align-items: center; width: 100%; text-align: left; padding: 9px 14px; margin-bottom: 6px; }
+  .task.active { border-color: var(--accent); } .now { color: var(--accent); font-weight: 600; } .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .task > div { min-width: 0; }
   .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; font-size: 12px; color: var(--dim); }
   .steps span { border-top: 4px solid var(--raise); padding-top: 3px; } .steps .past { border-color: var(--good); }
   .steps .here { border-color: var(--accent); color: var(--text); font-weight: 600; } .steps .stuck { border-color: var(--bad); color: var(--bad); font-weight: 600; }
@@ -137,6 +138,10 @@ const btn = (cls, text, click, ...kids) => { const b = el("button", cls, text, .
 const clock = at => new Date(at).toLocaleTimeString([], {hour12: false});
 const name = who => who === "human" ? "You" : who[0].toUpperCase() + who.slice(1).replace("-", " ");
 const color = who => `var(--${roleOf[who] || who})`;
+// How long ago, kept up to date by itself, so that the rest of the page need not be drawn again.
+const ago = at => { const s = Math.max(0, (Date.now() - new Date(at)) / 1000); return s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${(s / 3600).toFixed(1)} h`; };
+const since = at => { const n = el("span", "since", ago(at)); n.dataset.at = at; return n; };
+setInterval(() => { for (const n of document.querySelectorAll(".since")) n.textContent = ago(n.dataset.at); }, 1000);
 const whoSpan = who => { const s = el("span", "who", name(who)); s.style.setProperty("--who", color(who)); return s; };
 
 // --- What has happened. Everything on the page is worked out from this list of events. ---
@@ -158,6 +163,7 @@ function apply(e) {
       runs.set(e.run, {id: e.run, agent: e.to, task: e.task, goal: e.goal, state: "running", at: e.at, brief: b.brief, says: ""});
       task.state = b.brief.role === "verifier" ? "verifying" : "leased"; break;
     case "progress": run.says = b.text; break;
+    case "saved": run.saved = b; run.savedAt = e.at; break;
     case "model.called": run.cost = (run.cost || 0) + b.micros; spent += b.micros; break;
     case "run.ended": run.state = b.state; run.why = b.why; break;
     case "reply": case "plan": case "task.verified": task.state = "verified"; break;
@@ -173,6 +179,7 @@ function apply(e) {
 }
 const waitingFor = t => (t.after || []).filter(id => tasks.get(id)?.state !== "verified").map(id => tasks.get(id).title);
 
+const sizes = ({files, count}) => `${count} file${count === 1 ? "" : "s"}, ${files.reduce((n, f) => n + f.added, 0).toLocaleString()} new lines${files.length < count ? " in the first " + files.length : ""}`;
 const lastLine = s => s.trim().split("\n").at(-1).slice(0, 160);
 const money = micros => "$" + (micros / 1e6).toFixed(micros && micros < 1e4 ? 4 : 2);
 const reach = a => a?.checks ? "Each check gets a new container: no network, none of your files or keys, no extra rights" : !a?.sandbox ? "An ordinary process, with no sandbox" : (a.secret ? "Its own container: none of your files, no extra rights, only its Claude login, " : "Its own container: none of your files or keys, no extra rights, ") + (a.door ? `and one way out, to ${a.door.free ? "a made-up model" : a.door.model}` : "no network");
@@ -192,6 +199,7 @@ function words(e) {
     case "look": return `Please download ${b.urls.length === 1 ? "this page" : `these ${b.urls.length} pages`}: ${b.urls.join(" , ")}. ${b.text}`;
     case "pages.saved": { const n = b.pages.filter(p => p.file).length; return `Saved ${n} of ${b.pages.length} pages for you${n < b.pages.length ? ". Not saved: " + b.pages.filter(p => !p.file).map(p => `${p.url} (${p.why})`).join("; ") : ""}`; }
     case "plan": return `Here is the plan: ${b.tasks.length} tasks. ${b.text}`;
+    case "saved": return `Saved my unfinished files, ${sizes(b)}`;
     case "handoff": return `Done: ${b.changed}. Still risky: ${b.risk}`;
     case "verdict": return (b.pass ? "✓ It works. " : "✗ Rejected. ") + b.checks.map(c => `${c.ok ? "✓" : "✗"} ${c.name}${c.ok ? "" : " → " + lastLine(c.output)}`).join("; ");
     case "task.verified": return `Verified: ${title}`;
@@ -418,8 +426,16 @@ function drawPlan(view) {
   const a = plan.body.about;
   if (a?.name) view.append(el("h2", "big", a.name), el("p", "", a.what), ...[["How it helps you", a.helps], ["For example", a.story], ["How you will try it", a.try]].filter(x => x[1]).flatMap(([h, t]) => [el("h2", "", h), el("p", "", t)]));
   view.append(el("h2", "", `Steps, ${mine.filter(t => t.state === "verified").length} of ${mine.length} done`));
-  mine.forEach((t, i) => view.append(btn("task", "", () => open({task: t.id}), el("div", "", `${t.state === "verified" ? "✓" : i + 1 + "."} ${t.title}`, el("div", "small dim", t.plain || "")),
-    el("span", "small " + (t.state === "verified" ? "good" : t.state === "blocked" ? "bad" : "dim"), {ready: waitingFor(t).length ? "Waits for earlier steps" : "Next", leased: "Being built", submitted: "Being checked", verifying: "Being checked", verified: "Works", blocked: "Needs you", abandoned: "Stopped"}[t.state]))));
+  const number = t => mine.indexOf(t) + 1, list = ts => ts.length > 1 ? "steps " + ts.slice(0, -1).join(", ") + " and " + ts.at(-1) : "step " + ts[0];
+  const rowFor = t => {
+    const run = [...runs.values()].findLast(r => r.task === t.id && r.state === "running"), wait = (t.after || []).filter(id => tasks.get(id)?.state !== "verified").map(id => number(tasks.get(id)));
+    const now = run ? [el("div", "small", "", whoSpan(run.agent), ` ${run.brief.role === "verifier" ? "is checking it" : "is building it"}, for `, since(run.at)), ...(run.says ? [el("div", "small dim clip", run.says)] : []),
+      ...(run.saved ? [el("div", "small", `So far: ${sizes(run.saved)} (${run.saved.files.slice(0, 3).map(f => f.path).join(", ")}${run.saved.count > 3 ? " and more" : ""})`)] : [])] : [];
+    return btn("task" + (run ? " active" : ""), "", () => open(run ? {run: run.id} : {task: t.id}), el("div", "", `${t.state === "verified" ? "✓" : number(t) + "."} ${t.title}`, el("div", "small dim", t.plain || ""), ...now),
+      el("span", "small " + (t.state === "verified" ? "good" : t.state === "blocked" ? "bad" : run ? "now" : "dim"),
+        {ready: wait.length ? "Waits for " + list(wait) : "Next", leased: "Being built", submitted: "Waits to be checked", verifying: "Being checked", verified: "Works", blocked: "Needs you", abandoned: "Stopped"}[t.state]));
+  };
+  mine.forEach(t => view.append(rowFor(t)));
   view.append(el("h2", "", "Why this way"), el("p", "dim", plan.body.text));
 }
 
@@ -516,7 +532,7 @@ function drawDrawer() {
     if (chain.length) out.push(el("h2", "", "Because of"), ...messages(chain));
     const led = events.filter(x => x.cause === e.id); if (led.length) out.push(el("h2", "", "Which led to"), ...messages(led));
     if (e.type === "pages.saved") out.push(el("h2", "", "Pages"), ...e.body.pages.map(p => el("p", p.file ? "" : "bad", `${p.url} → ${p.file ? `${p.file}, ${Math.ceil(p.bytes / 1024).toLocaleString()} KB` : p.why}`)));
-    if (e.type === "handoff") out.push(el("h2", "", "What changed"), code(`/diff?goal=${e.goal}&commit=${e.body.work}`, true));
+    if (e.type === "handoff" || e.type === "saved") out.push(el("h2", "", "What changed"), code(`/diff?goal=${e.goal}&commit=${e.body.work}`, true));
     if (e.type === "verdict") out.push(...results(e));
     out.push(el("h2", "", "As stored"), el("pre", "", JSON.stringify(e, null, 2)));
   } else if (drawer.task) {
@@ -528,6 +544,7 @@ function drawDrawer() {
     if (!r) out.push(el("p", "dim", "It hasn't been given anything yet."));
     else {
       out.push(facts([["Run", r.id], ["Status", r.state === "running" ? "Working" : r.state], ["Why it ended", r.why], ["Runs in", reach(team.find(x => x.name === a))], ["Cost", r.cost && money(r.cost)], ["Doing now", r.state === "running" && r.says]]),
+        ...(r.saved ? [el("h2", "", `${r.state === "running" ? "Its files so far" : "Its files, as last saved"}, ${sizes(r.saved)}`), code(`/diff?goal=${r.goal}&commit=${r.saved.work}`, true)] : []),
         el("h2", "", "What it was told"), facts([["Question", r.brief.question], ["Goal", r.brief.goal], ["Task", r.brief.task], ["Prove that", r.brief.proof], ["Must still pass", r.brief.keep?.map(c => c.name).join("; ")], ["Attempt", r.brief.attempt], ["Last time", r.brief.finding], ["Your notes", r.brief.notes?.join("\n")], ["Rules", r.brief.rules]]),
         el("h2", "", "What was said"), ...messages(events.filter(e => e.run === r.id)));
       const past = [...runs.values()].filter(x => x.agent === a && x.id !== r.id).reverse();

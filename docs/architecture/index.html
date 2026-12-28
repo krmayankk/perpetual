@@ -122,7 +122,7 @@
 
 <section id="crashes" data-title="Crashes">
   <h2>Crashes</h2>
-  <p>Anything can die at any moment. <b>Work already accepted is never lost or redone, and work in progress is simply done again.</b></p>
+  <p>Anything can die at any moment. <b>Work already accepted is never lost or redone, and work in progress is carried on by the next agent, from files at most about 10 seconds old.</b></p>
   <figure id="fig-crash"></figure>
   <p>There is no special recovery data. The database holds the state and each change to it is all or nothing, so a restart only deals with the runs that were cut off.</p>
   <div class="wide"><table>
@@ -131,6 +131,15 @@
     <tr><td>The harness</td><td>Every running task goes back. No failure is counted, because it was not the agent's fault</td></tr>
     <tr><td>The harness, as you press "Start a goal"</td><td>The page shows an error. Press again and it still counts once</td></tr>
   </table></div>
+  <h3>What the next worker gets</h3>
+  <p>While a worker works, a small program next to it in the sandbox looks at its files every 10 seconds, and sends the changes if there are any. The harness keeps them as a commit that belongs to no finished work. If the worker is cut off, the next one starts from those files, and is told the last things that were said.</p>
+  <ul>
+    <li>Nothing is trusted because it was saved. The next worker is told that the files may be half finished, and the checks still decide.</li>
+    <li>What the first worker had read and thought is gone. Only its files and its last words are passed on.</li>
+    <li>If other finished work changed the same lines, the unfinished files are dropped and the task starts again. The same goes for more than 8 MB of changes, which is never saved.</li>
+    <li>A planner has no files yet, so its work starts again.</li>
+  </ul>
+  <p class="code">In the code: <code>Save</code> in <code>internal/project/</code>, and <code>save</code> in <code>internal/controller/</code>.</p>
   <p>A test kills the real program 1,000 times at random moments and checks after each that nothing is missing, contradictory, redone or left running. Those runs are without the sandbox, for speed. With it, a crash is tested once. It does not cover power loss.</p>
 </section>
 
@@ -259,6 +268,7 @@
     <tr><td>14</td><td>The plan in plain words: what you will get, and what it is good for</td></tr>
     <tr><td>15</td><td>Publishing a project to GitHub</td></tr>
     <tr><td>18</td><td>A chat, with a guide that answers questions about a goal</td></tr>
+    <tr><td>19</td><td>Unfinished files are saved as they are made, and the next worker carries on from them</td></tr>
   </table></div>
   <p><b>Not built yet:</b> signed evidence and deploying. Unless you choose Claude Code, the agents follow a script. What they build is real, and so are the checks. <code>PLAN.md</code> has the full design.</p>
 </section>
