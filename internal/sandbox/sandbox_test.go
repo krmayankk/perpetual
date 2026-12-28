@@ -139,9 +139,10 @@ func hidden() (n int) {
 }
 
 // containers counts what Docker holds, in any state, for the runs of a harness.
-func containers(t *testing.T) int {
+// containers counts those of one harness, because another may be at work on this computer.
+func containers(t *testing.T, home string) int {
 	t.Helper()
-	out, err := exec.Command("docker", "ps", "-aq", "--filter", "label=perpetual.home").Output()
+	out, err := exec.Command("docker", "ps", "-aq", "--filter", "label=perpetual.home="+sandbox.Label(home)).Output()
 	must(t, err)
 	return len(strings.Fields(string(out)))
 }
@@ -216,7 +217,7 @@ func TestI6AKillEndsEverythingInTheSandbox(t *testing.T) {
 	must(t, s.Kill(store.Request{Source: "t", ID: "k"}, 0))
 	go controller.EndCancelled(s)
 	took := eventually(t, "it is gone", 5*time.Second, func() bool { return hidden() == 0 })
-	eventually(t, "its container is gone", 5*time.Second, func() bool { return containers(t) == 0 })
+	eventually(t, "its container is gone", 5*time.Second, func() bool { return containers(t, home) == 0 })
 	t.Logf("the hidden program ended in %s", took)
 }
 
@@ -233,9 +234,9 @@ func TestI6AKillDuringStartUpLeavesNothing(t *testing.T) {
 		must(t, s.Kill(store.Request{Source: "t", ID: fmt.Sprint("k", i)}, int64(i+1)))
 		must(t, controller.EndCancelled(s))
 	}
-	eventually(t, "no container is left", 5*time.Second, func() bool { return containers(t) == 0 })
+	eventually(t, "no container is left", 5*time.Second, func() bool { return containers(t, home) == 0 })
 	time.Sleep(time.Second) // nor turns up late
-	if n := containers(t); n != 0 {
+	if n := containers(t, home); n != 0 {
 		t.Fatalf("%d containers turned up after the kill", n)
 	}
 }
@@ -248,7 +249,7 @@ func TestI8AgentsEndWithTheHarness(t *testing.T) {
 	h := harness(t, home, "1h")
 	eventually(t, "the agent works", time.Minute, func() bool { return len(said(t, s, "Reading")) == 1 })
 	must(t, h.Process.Kill())
-	took := eventually(t, "its container is gone", 5*time.Second, func() bool { return containers(t) == 0 })
+	took := eventually(t, "its container is gone", 5*time.Second, func() bool { return containers(t, home) == 0 })
 	t.Logf("the agent ended %s after the harness", took)
 	harness(t, home, "5ms")
 	eventually(t, "the goal is achieved after a restart", time.Minute, func() bool { return achieved(t, s) })
