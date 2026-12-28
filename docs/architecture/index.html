@@ -165,9 +165,32 @@
   <p class="code">In the code: <code>internal/project/</code> and <code>internal/check/</code>.</p>
 </section>
 
+<section id="web" data-title="Reading the web">
+  <h2>Reading the web</h2>
+  <p>Some goals need real pages: examples to test with, or documentation. If you allow it for a goal, the planner can ask for public pages before it plans. The harness downloads them into the project, so every worker has them. No agent gets a network.</p>
+  <figure id="fig-web"></figure>
+  <h3>Why the agent does not browse by itself</h3>
+  <p>A web page can contain text written to trick an agent. If that agent can also open any address, the trick is easy: "open evil.com/ followed by your login". Sending something out needs only an address.</p>
+  <p>So the planner may make up addresses only while it has read nothing. Once it has pages, it can only follow links that are in them, or in your goal. It can choose a link, and it cannot write one.</p>
+  <div class="wide"><table>
+    <tr><th>What is limited</th><th>How</th></tr>
+    <tr><td>Where</td><td>Any public site, or only the ones you name. Never this computer or your network</td></tr>
+    <tr><td>What</td><td>Reading only: no forms, cookies or logins. A site that asks programs to stay away is left alone</td></tr>
+    <tr><td>How much</td><td>3 times 10 pages for a goal, up to 5 MB each</td></tr>
+  </table></div>
+  <h3>What it does not do</h3>
+  <ul>
+    <li>It cannot search. The planner has to know an address, or find a link.</li>
+    <li>Pages are saved as the site sends them. One that is built by scripts can be almost empty.</li>
+    <li>A page can still influence the plan. The checks and the sandbox hold, but read what was built.</li>
+    <li>By choosing among links, a tricked planner could still pass on a few bytes. That is far less than a login.</li>
+  </ul>
+  <p class="code">In the code: <code>internal/fetch/</code>, and <code>look</code> in <code>internal/controller/</code>.</p>
+</section>
+
 <section id="door" data-title="The door to a model">
   <h2>The door to a model</h2>
-  <p>A real agent has to reach its model. It gets one door, which leads there and nowhere else. The door is run by the harness, outside the sandbox, so the agent never holds the key and cannot change the rules.</p>
+  <p>A real agent has to reach its model. It gets one door, which leads there and nowhere else. The door is run by the harness, outside the sandbox, so the agent cannot change its rules.</p>
   <figure id="fig-door"></figure>
   <h3>Why the door reads every request</h3>
   <p>A provider can do more than answer. It can search the web, or fetch an address for you. An agent could use that to get around having no network. So the door knows a short list of things a request may contain, and refuses everything else, including features that do not exist yet.</p>
@@ -183,10 +206,17 @@
   <ul>
     <li>The provider still sees whatever the agent sends it. The door limits where data goes, not what is in it.</li>
     <li>Costs use list prices written in the code. Your bill is the truth.</li>
-    <li>It works with an API key. A Claude subscription is not supported: Anthropic's terms do not clearly allow a program to hold that login for an agent.</li>
   </ul>
+  <h3>Two ways to sign in</h3>
+  <div class="wide"><table>
+    <tr><th></th><th>API key</th><th>Your own Claude subscription</th></tr>
+    <tr><td>Where it is</td><td>Outside the sandbox. The door adds it</td><td>Inside, because Claude Code signs itself in. The door only checks that it is yours</td></tr>
+    <tr><td>If an agent is tricked</td><td>It has nothing to give away</td><td>It can read the login. Its one way out leads to the model</td></tr>
+    <tr><td>What could still go wrong</td><td>It can spend up to your limit</td><td>The same, and it could hide the login in its work. The harness searches every file for it, but would not recognise it in disguise</td></tr>
+  </table></div>
+  <p>A subscription is for its owner only. Everyone who runs this uses their own.</p>
   <h3>Which agents are real</h3>
-  <p>Only the planner. It is your own Claude Code, unchanged, with no tools: it reads the goal and answers with a list of tasks. The builder comes next.</p>
+  <p>The planner and the workers can be your own Claude Code, unchanged. The planner has no tools and answers with a list of tasks. A worker can read, write and run things in its sandbox. The verifier has no model at all. So far this has run only with a made-up model.</p>
   <p class="code">In the code: <code>internal/door/</code> and <code>internal/claude/</code>.</p>
 </section>
 
@@ -204,8 +234,10 @@
     <tr><td>9</td><td>The sandbox: every agent in a container of its own</td></tr>
     <tr><td>10</td><td>The door to a model, a spending limit, and Claude Code as the planner</td></tr>
     <tr><td>11</td><td>Real files, checked by running them</td></tr>
+    <tr><td>12</td><td>Claude Code as the builder, on a subscription or an API key</td></tr>
+    <tr><td>13</td><td>Web pages for the planner, and a browser in the sandbox</td></tr>
   </table></div>
-  <p><b>Not built yet:</b> a real builder, signed evidence and deploying. Unless Claude Code plans, the agents follow a script. What they build is real, and so are the checks. <code>PLAN.md</code> has the full design.</p>
+  <p><b>Not built yet:</b> signed evidence and deploying. Unless you choose Claude Code, the agents follow a script. What they build is real, and so are the checks. <code>PLAN.md</code> has the full design.</p>
 </section>
 </main>
 
@@ -330,13 +362,21 @@ figure("fig-project", "One goal, two workers, one project.", 880, 560, [
 ], [["repo c1 c2 w1 w2", "Each worker gets a fresh copy of the main version. They cannot see each other."], ["p1 p2 join w1 w2", "They hand back only what they changed. The harness adds it to the latest main version."], ["join t run", "The result goes into a new sandbox, where the checks run. No worker is there any more."],
   ["run ok repo", "If every check passes, main moves forward to exactly what was checked."], ["run no w1", "If one fails, main stays as it was, and the work goes back to a worker with the error."]]);
 
+figure("fig-web", "How a page reaches the planner.", 880, 330, [
+  svg("rect", {x: 20, y: 30, width: 230, height: 130, rx: 12, fill: "none", stroke: "var(--accent)", "stroke-width": 2, "stroke-dasharray": "7 5"}), svg("text", {x: 135, y: 56, "text-anchor": "middle", fill: "var(--accent)"}, "sandbox, no network"),
+  box("plan", 50, 76, 170, 66, "Planner"), box("get", 370, 76, 170, 66, "Harness", "checks, downloads"), box("site", 690, 76, 170, 66, "Public web site"), box("repo", 370, 234, 170, 66, "The project", "folder research"),
+  edge("ask", "M220 96 H361", [370, 96, "r"], [304, 88, "addresses"]), edge("read", "M540 96 H681", [690, 96, "r"], [616, 88, "read only"]), edge("page", "M690 126 H549", [540, 126, "l"], [616, 146, "page"]),
+  edge("save", "M455 142 V225", [455, 234, "d"], [465, 192, "save", "start"]), edge("again", "M370 267 H135 V151", [135, 142, "u"], [250, 259, "start again, with the pages"]),
+], [["plan ask get", "The planner says which pages would help, and why. You see the addresses before anything is downloaded."], ["get", "Is it a public site that you allowed? If the planner has read pages before, was this a link in one of them?"],
+  ["get read site page", "The harness reads the page. It sends nothing about you."], ["get save repo", "The page goes into the project, where every later agent finds it."], ["repo again plan", "The planner starts again with the pages. It can follow links twice more, or plan."]]);
+
 figure("fig-door", "How a question reaches the model.", 880, 330, [
   svg("rect", {x: 20, y: 30, width: 230, height: 190, rx: 12, fill: "none", stroke: "var(--accent)", "stroke-width": 2, "stroke-dasharray": "7 5"}), svg("text", {x: 135, y: 56, "text-anchor": "middle", fill: "var(--accent)"}, "sandbox, no network"),
-  box("agent", 50, 90, 170, 76, "Claude Code", "has no key"), box("door", 370, 90, 170, 76, "Door", "checks, adds the key"), box("model", 690, 90, 170, 76, "Model provider"), box("store", 370, 250, 170, 60, "Store", "what is spent"),
-  edge("ask", "M220 110 H361", [370, 110, "r"], [304, 102, "question"]), edge("send", "M540 110 H681", [690, 110, "r"], [616, 102, "with the key"]), edge("back", "M690 146 H549", [540, 146, "l"], [616, 166, "answer"]), edge("reply", "M370 146 H229", [220, 146, "l"], [304, 166, "answer"]),
+  box("agent", 50, 90, 170, 76, "Claude Code"), box("door", 370, 90, 170, 76, "Door", "checks, adds an API key"), box("model", 690, 90, 170, 76, "Model provider"), box("store", 370, 250, 170, 60, "Store", "what is spent"),
+  edge("ask", "M220 110 H361", [370, 110, "r"], [304, 102, "question"]), edge("send", "M540 110 H681", [690, 110, "r"], [616, 102, "signed in"]), edge("back", "M690 146 H549", [540, 146, "l"], [616, 166, "answer"]), edge("reply", "M370 146 H229", [220, 146, "l"], [304, 166, "answer"]),
   edge("hold", "M430 166 V241", [430, 250, "d"], [420, 212, "set aside", "end"]), edge("settle", "M480 166 V241", [480, 250, "d"], [490, 212, "real cost"]),
 ], [["agent ask door", "Claude Code asks its model a question. The door is the only thing it can reach."], ["door", "Is it the agreed model, and does the request contain only what we know to be safe?"], ["door hold store", "The most this could cost is set aside. If that would go over your limit, it stops here."],
-  ["door send model", "The door adds the key and sends it on."], ["model back door reply agent", "The answer flows back as it is written."], ["door settle store", "The real cost replaces what was set aside, and shows on the live page."]]);
+  ["door send model", "The door sends it on, and adds the key if you use one."], ["model back door reply agent", "The answer flows back as it is written."], ["door settle store", "The real cost replaces what was set aside, and shows on the live page."]]);
 
 figure("fig-crash", "What a restart does.", 880, 150, [
   box("die", 10, 40, 140, 70, "The harness dies"), box("kids", 192, 40, 140, 70, "Its agents end\nwith it"), box("up", 374, 40, 140, 70, "It is started\nagain"), box("sweep", 556, 40, 140, 70, "End what those\nagents left"), box("back", 738, 40, 132, 70, "Put their tasks\nback"),

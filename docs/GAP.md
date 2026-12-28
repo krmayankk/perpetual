@@ -1,7 +1,7 @@
 # Gap report: what exists, and how far it is from the plan
 
 2026-12-27. The Go core runs a scripted planner, two workers and a verifier. Claude Code can
-be the planner, and has only run against a made-up model.
+plan and build, and has only run against a made-up model.
 
 ## By milestone
 
@@ -9,7 +9,7 @@ be the planner, and has only run against a made-up model.
 | --- | --- | --- |
 | 0. Fake agent completes a goal in CI | Exit test passes | `SPEC.md` skeleton |
 | 1. Crash-safe core | Mostly built | Stopping a run that shows no progress. The outbox waits for the first effect outside the harness |
-| 2. Independent proof | Sandbox built, in Go | A second look by an independent agent, signed evidence, `replay`, a real builder |
+| 2. Independent proof | Sandbox built, in Go | A second look by an independent agent, signed evidence, `replay`, a first run with a real model |
 | 3. Live view and steering | Team, conversation, record, state, notes, kill | Replay, redirect, pause, trying the product |
 | 4 to 8 | Not started | |
 
@@ -27,7 +27,7 @@ be the planner, and has only run against a made-up model.
 | I8 Crash safety | **Holds** for processes that die at random moments, over 1,000 crashes. Not tested with power loss |
 | I9 Attributable | Partly. Events name the run and model, with no bundle or evidence |
 | I10 Neutral core | Holds. The Go core knows only a command to start and JSON lines |
-| I11 Secrets stay out | **Holds**, and tested: agents run without our files, environment or network. The model key is added outside the sandbox |
+| I11 Secrets stay out | **Holds**, and tested: agents run without our files, environment or network. An API key is added outside the sandbox. A subscription login is inside, an accepted risk: work that contains it is refused |
 | I12 No deploy without a way back | Not built. There is no deploy |
 | I13 An honest way out | **Holds** for the mechanism, tested in every role. Whether models use it needs evals |
 

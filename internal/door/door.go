@@ -29,6 +29,7 @@ type Door struct {
 	Limit    int64             `json:"limit"` // millionths of a dollar, for everything ever spent in this home
 	Free     bool              `json:"free"`  // the provider is made up, so the dollars are too
 	Sign     func(http.Header) `json:"-"`     // adds the credential
+	Login    string            `json:"-"`     // or the one login that may pass through, which the agent holds itself
 }
 
 // price is dollars per million tokens, which is also millionths of a dollar per token.
@@ -79,6 +80,10 @@ func (d *Door) pass(w http.ResponseWriter, r *http.Request, run, fence int64) {
 		refuse(w, http.StatusForbidden, "only model calls may leave the sandbox")
 		return
 	}
+	if d.Login != "" && r.Header.Get("Authorization") != "Bearer "+d.Login {
+		refuse(w, http.StatusForbidden, "that is not the login this agent was given")
+		return
+	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	if err != nil {
 		refuse(w, http.StatusRequestEntityTooLarge, "the request is too large")
@@ -108,7 +113,11 @@ func (d *Door) pass(w http.ResponseWriter, r *http.Request, run, fence int64) {
 			req.Header.Set(h, v)
 		}
 	}
-	d.Sign(req.Header)
+	if d.Login != "" {
+		req.Header.Set("Authorization", "Bearer "+d.Login)
+	} else {
+		d.Sign(req.Header)
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		var dial *net.OpError

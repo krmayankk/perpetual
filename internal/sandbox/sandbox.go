@@ -76,7 +76,7 @@ func (s *Sandbox) Command(run int64, env, agent []string, show map[string]string
 	if socket != "" {
 		args = append(args, "--mount", "type=bind,readonly,src="+socket+",dst="+door)
 	}
-	for _, v := range env {
+	for _, v := range env { // a name alone takes its value from our own environment, so that it is on no command line
 		args = append(args, "-e", v)
 	}
 	return append(append(args, s.image, Binary, "inside"), agent...)

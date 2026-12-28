@@ -71,6 +71,7 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 	mux.HandleFunc("POST /command", func(w http.ResponseWriter, r *http.Request) {
 		var c struct {
 			ID, Do, Text string
+			Web          string // sites the planner may have pages from
 			Goal, Task   int64
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&c); err != nil || c.ID == "" {
@@ -81,7 +82,7 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 		var err error
 		switch c.Do {
 		case "goal":
-			err = s.AddGoal(req, c.Text)
+			err = s.AddGoal(req, c.Text, c.Web)
 		case "note":
 			err = s.AddNote(req, c.Goal, c.Text)
 		case "answer":

@@ -491,7 +491,7 @@ func fold(events []Event) map[string]string {
 			st[task] = "verified"
 		case "handoff":
 			st[task] = "submitted"
-		case "task.returned", "task.blocked", "answer":
+		case "task.returned", "task.blocked", "answer", "pages.saved":
 			st[task] = b.State
 		}
 	}

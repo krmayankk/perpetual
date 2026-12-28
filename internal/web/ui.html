@@ -35,6 +35,7 @@
   .goal b { display: block; overflow-wrap: anywhere; }
   .bar { height: 5px; border-radius: 3px; background: var(--raise); margin-top: 7px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--good); transition: width .4s; }
   form { padding: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+  #sites { width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: inherit; font: inherit; } #sites[hidden] { display: none; }
   textarea { width: 100%; min-height: 62px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
   .row { display: flex; gap: 8px; } .row > * { flex: 1; }
 
@@ -99,6 +100,8 @@
   <form id="form">
     <div id="error" class="bad small" role="alert"></div>
     <textarea id="text" aria-label="Goal or note" placeholder="Describe a goal, or a note for the chosen goal"></textarea>
+    <label class="small"><input type="checkbox" id="web"> May download public web pages</label>
+    <input id="sites" class="small" aria-label="Sites it may use" placeholder="Any site, or only: example.com, example.org" hidden>
     <div class="row"><button class="primary">Start a goal</button><button type="button" id="note">Send a note</button></div>
     <button type="button" id="stopgoal">Stop this goal</button>
   </form>
@@ -143,6 +146,7 @@ function apply(e) {
     case "model.called": run.cost = (run.cost || 0) + b.micros; spent += b.micros; break;
     case "run.ended": run.state = b.state; run.why = b.why; break;
     case "plan": case "task.verified": task.state = "verified"; break;
+    case "pages.saved": task.state = "ready"; break;
     case "handoff": task.state = "submitted"; break;
     case "answer": task.strikes = 0; task.state = b.state; break;
     case "task.returned": case "task.blocked": task.need = b.need; task.state = b.state; task.strikes = b.strikes ?? task.strikes; task.why = b.why; break;
@@ -154,7 +158,7 @@ const waitingFor = t => (t.after || []).filter(id => tasks.get(id)?.state !== "v
 
 const lastLine = s => s.trim().split("\n").at(-1).slice(0, 160);
 const money = micros => "$" + (micros / 1e6).toFixed(micros && micros < 1e4 ? 4 : 2);
-const reach = a => a?.checks ? "Each check gets a new container: no network, none of your files or keys, no extra rights" : !a?.sandbox ? "An ordinary process, with no sandbox" : "Its own container: none of your files or keys, no extra rights, " + (a.door ? `and one way out, to ${a.door.free ? "a made-up model" : a.door.model}` : "no network");
+const reach = a => a?.checks ? "Each check gets a new container: no network, none of your files or keys, no extra rights" : !a?.sandbox ? "An ordinary process, with no sandbox" : (a.secret ? "Its own container: none of your files, no extra rights, only its Claude login, " : "Its own container: none of your files or keys, no extra rights, ") + (a.door ? `and one way out, to ${a.door.free ? "a made-up model" : a.door.model}` : "no network");
 
 // --- The same events in plain words. ---
 function words(e) {
@@ -167,6 +171,8 @@ function words(e) {
     case "stuck": return `I'm stuck. ${b.text} ${b.need}`;
     case "task.added": return b.kind === "plan" ? "First job: plan the work" : `New task: ${b.title}`;
     case "run.started": return b.brief.finding ? `Try again: ${b.brief.task}. Last time: ${lastLine(b.brief.finding)}` : `Your job: ${b.brief.task}. Prove that ${b.brief.proof}`;
+    case "look": return `Please download ${b.urls.length === 1 ? "this page" : `these ${b.urls.length} pages`}: ${b.urls.join(" , ")}. ${b.text}`;
+    case "pages.saved": { const n = b.pages.filter(p => p.file).length; return `Saved ${n} of ${b.pages.length} pages for you${n < b.pages.length ? ". Not saved: " + b.pages.filter(p => !p.file).map(p => `${p.url} (${p.why})`).join("; ") : ""}`; }
     case "plan": return `Here is the plan: ${b.tasks.length} tasks. ${b.text}`;
     case "handoff": return `Done: ${b.changed}. Still risky: ${b.risk}`;
     case "verdict": return (b.pass ? "✓ It works. " : "✗ Rejected. ") + b.checks.map(c => `${c.ok ? "✓" : "✗"} ${c.name}${c.ok ? "" : " → " + lastLine(c.output)}`).join("; ");
@@ -220,6 +226,8 @@ function story(goal) {
     const bar = byRun.get(e.run);
     if (e.type === "progress") bar.note = b.text;
     if (e.type === "plan") bar.note = `✓ Planned ${b.tasks.length} tasks`;
+    if (e.type === "look") bar.note = `Waiting for ${b.urls.length} web page${b.urls.length > 1 ? "s" : ""}`;
+    if (e.type === "pages.saved") bar.note = `↓ Got ${b.pages.filter(p => p.file).length} of ${b.pages.length} web pages`;
     if (e.type === "handoff") bar.note = "→ Sent to be checked";
     if (e.type === "verdict") { bar.note = b.pass ? "✓ Works" : "✗ Sent back: " + b.checks.filter(c => !c.ok).map(c => c.name).join(", "); bar.tone = b.pass ? "good" : "bad"; }
     if (e.type === "stuck") { bar.note = "Stopped to ask you"; bar.tone = "ask"; }
@@ -347,8 +355,8 @@ const code = (url, tint) => {
 };
 function drawFiles(view) {
   if (!chosen) return view.append(el("p", "dim", "Start a goal to see what gets built."));
-  const last = events.findLast(e => e.type === "task.verified" && e.goal === chosen), got = last && get(`/files?goal=${chosen}&at=${last.seq}`, "json");
-  view.append(el("p", "dim small", "Work that passed its checks. Whatever is still being built or checked is not here yet."));
+  const last = events.findLast(e => /^(task.verified|pages.saved)$/.test(e.type) && e.goal === chosen), got = last && get(`/files?goal=${chosen}&at=${last.seq}`, "json");
+  view.append(el("p", "dim small", "Work that passed its checks, and in the folder research the web pages that were downloaded for it. Whatever is still being built or checked is not here yet."));
   if (!last || got?.v && !got.v.files.length) return view.append(el("p", "dim", "Nothing has passed its checks yet."));
   if (!got?.v) return view.append(el("p", "dim", got?.e ?? "Loading"));
   const {files, commit, path} = got.v; if (!files.includes(shown)) shown = files[0];
@@ -390,6 +398,7 @@ function drawDrawer() {
     if (e.run) out.push(btn("link", `Everything in run ${e.run}`, () => open({run: e.run})));
     if (chain.length) out.push(el("h2", "", "Because of"), ...messages(chain));
     const led = events.filter(x => x.cause === e.id); if (led.length) out.push(el("h2", "", "Which led to"), ...messages(led));
+    if (e.type === "pages.saved") out.push(el("h2", "", "Pages"), ...e.body.pages.map(p => el("p", p.file ? "" : "bad", `${p.url} → ${p.file ? `${p.file}, ${Math.ceil(p.bytes / 1024).toLocaleString()} KB` : p.why}`)));
     if (e.type === "handoff") out.push(el("h2", "", "What changed"), code(`/diff?goal=${e.goal}&commit=${e.body.work}`, true));
     if (e.type === "verdict") out.push(...results(e));
     out.push(el("h2", "", "As stored"), el("pre", "", JSON.stringify(e, null, 2)));
@@ -429,7 +438,7 @@ function drawNeeds() {
 // --- Frame ---
 function spending() {
   const door = team.find(a => a.door)?.door;
-  return !door ? "all scripted, " + money(spent) : door.free ? `${money(spent)} of made-up money used` : `${money(spent)} of ${money(door.limit)} used`;
+  return !door ? "all scripted, " + money(spent) : door.free ? `${money(spent)} of made-up money used` : `${money(spent)} of ${money(door.limit)} used${team.some(a => a.secret) ? " (at list prices, on your subscription)" : ""}`;
 }
 function draw() {
   const busy = [...runs.values()].filter(r => r.state === "running").length, stuck = [...tasks.values()].filter(t => t.state === "blocked").length;
@@ -471,7 +480,8 @@ async function send(cmd) {
   } catch { $("error").textContent = "The harness didn't answer. To stop it, run: perpetual kill"; }
 }
 const typed = async cmd => { const text = $("text").value.trim(); if (!text) return $("text").focus(); if (await send({...cmd, text})) $("text").value = ""; };
-$("form").onsubmit = e => { e.preventDefault(); typed({do: "goal"}); };
+$("web").onchange = () => { $("sites").hidden = !$("web").checked; };
+$("form").onsubmit = e => { e.preventDefault(); typed({do: "goal", web: $("web").checked ? $("sites").value.trim() || "*" : ""}); };
 $("note").onclick = () => typed({do: "note", goal: chosen});
 $("stopgoal").onclick = () => send({do: "kill", goal: chosen});
 $("kill").onclick = () => send({do: halted ? "release" : "kill"});
