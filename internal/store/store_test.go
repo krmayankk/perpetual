@@ -633,3 +633,17 @@ func TestAQuestionToTheOwnerIsShort(t *testing.T) {
 		t.Error("half an instruction could be sent")
 	}
 }
+
+func TestAUsedUpBudgetAsksOnceAndIsNotAFailure(t *testing.T) {
+	s := open(t)
+	must(t, s.AddGoal(Request{"t", "1"}, "g"))
+	g := next(t, s, "planner")
+	must(t, s.Fail(g.Run, "failed", "it ended without a result: "+ErrBudget.Error()+": $49 of $50"))
+	if got := state(t, s, "task", g.Task); got != "blocked" {
+		t.Fatal(got)
+	}
+	must(t, s.Answer(Request{"t", "2"}, g.Task, "carry on"))
+	if g = next(t, s, "planner"); g.Brief.Attempt != 1 {
+		t.Errorf("it counted as attempt %d", g.Brief.Attempt)
+	}
+}

@@ -931,6 +931,12 @@ func (s *Store) Fail(run int64, state, why string) error {
 		}
 		t.endRun(run, state, why, started)
 		back := roles[role].from
+		if strings.Contains(why, ErrBudget.Error()) { // trying again would fail the same way, and it is nobody's fault
+			t.block(goal, task, started, Report{Problem: "The budget is used up", Text: "Nothing is wrong with the work, and what was made so far is kept.",
+				Need:      "To go on, close the harness, start it again with a higher --budget, and then press the button.",
+				Recommend: "The budget is higher now. Carry on.", Details: why}.question())
+			return nil
+		}
 		if state == "failed" {
 			t.strike(goal, task, back, started, why)
 			return nil
