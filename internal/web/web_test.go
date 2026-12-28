@@ -15,6 +15,7 @@ import (
 
 	"github.com/krmayankk/perpetual/docs/architecture"
 	"github.com/krmayankk/perpetual/internal/controller"
+	"github.com/krmayankk/perpetual/internal/fetch"
 	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/store"
 )
@@ -51,7 +52,7 @@ func history(t *testing.T) *store.Store {
 	}
 	do(s.Kill(req(), 0))
 	do(s.Release(req()))
-	do(s.AddGoal(req(), hostile))
+	do(s.AddGoal(req(), hostile, "*"))
 	do(s.AddNote(req(), 1, "a note"))
 	p := project.Open(s.Home)
 	head, err := p.Start(1)
@@ -59,6 +60,9 @@ func history(t *testing.T) *store.Store {
 	commit, err := p.Apply(1, head, []byte("diff --git a/<b>x b/<b>x\nnew file mode 100644\n--- /dev/null\n+++ b/<b>x\n@@ -0,0 +1 @@\n+"+hostile+"\n"), "x")
 	do(err)
 	g := next("planner")
+	report(g, store.Report{Type: "look", Text: hostile, URLs: []string{"https://" + hostile}})
+	do(s.Saved(g, commit, []fetch.Page{{URL: hostile, File: "<b>x", Bytes: 5}, {URL: hostile, Why: hostile}}))
+	g = next("planner")
 	report(g, store.Report{Type: "progress", Text: hostile})
 	report(g, store.Report{Type: "plan", Tasks: []store.Draft{{Key: "a", Title: "A", Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}}, {Key: "b", Title: hostile, Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}, After: []string{"a"}}}})
 	g = next("worker")
