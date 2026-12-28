@@ -117,6 +117,7 @@
   <h3>An agent stops to ask</h3>
   <p>If claiming success were the only way out, a stuck agent would claim success. So it can also say that it is stuck, and what it needs.</p>
   <figure id="fig-stuck"></figure>
+  <p>You should be able to answer in seconds. So the agent must give a headline, one reason, one question and the answer it recommends, in everyday words. The harness cuts what is too long and puts it under Details. Press "Do that" to send the recommendation, or write your own answer. The files made so far are kept for the next worker.</p>
   <p>Stopping is not held against the task. The same question reaches you after three failed attempts. The rules every agent gets, in <code>internal/store/rules.md</code>, say when to stop. They only ask. What enforces them has to be outside the agent.</p>
 </section>
 
@@ -269,6 +270,7 @@
     <tr><td>15</td><td>Publishing a project to GitHub</td></tr>
     <tr><td>18</td><td>A chat, with a guide that answers questions about a goal</td></tr>
     <tr><td>19</td><td>Unfinished files are saved as they are made, and the next worker carries on from them</td></tr>
+    <tr><td>20</td><td>Short questions with a recommended answer, and nothing is lost while an agent waits for you</td></tr>
   </table></div>
   <p><b>Not built yet:</b> signed evidence and deploying. Unless you choose Claude Code, the agents follow a script. What they build is real, and so are the checks. <code>PLAN.md</code> has the full design.</p>
 </section>
