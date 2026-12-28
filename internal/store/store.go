@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/krmayankk/perpetual/internal/fetch"
+	"github.com/krmayankk/perpetual/internal/project"
 	_ "modernc.org/sqlite" // pure Go, so the harness stays one static binary
 )
 
@@ -34,6 +35,7 @@ const (
 	maxTasks   = 50 // in one plan
 	maxChecks  = 20 // for one task
 	maxReply   = 20_000
+	maxFiles   = 100 // named in one event
 
 	// MaxLooks is how often the planner of one goal may ask for web pages.
 	MaxLooks = 3
@@ -389,6 +391,7 @@ type Brief struct {
 	Checks  []Command `json:"checks,omitempty"` // how it will be judged
 	Keep    []Command `json:"keep,omitempty"`   // checks of finished tasks, which must still pass
 	Attempt int64     `json:"attempt"`
+	Resume  []string  `json:"resume,omitempty"`  // worker: the copy holds unfinished work, and this is what was last said about it
 	Finding string    `json:"finding,omitempty"` // why the last attempt was rejected
 	Notes   []string  `json:"notes,omitempty"`   // guidance from the owner
 	Web     string    `json:"web,omitempty"`     // planner: the sites it may have pages from
@@ -466,6 +469,9 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 			g.Brief.Status = t.status(goal)
 			g.Brief.Earlier = t.earlier(goal, g.Task)
 		}
+		if role == "worker" && g.Work != "" {
+			g.Brief.Resume = t.resume(g.Task)
+		}
 		if role == "verifier" {
 			g.Brief.Finding = "" // judge the work, not its history
 		}
@@ -540,20 +546,21 @@ func (t *tx) held(run, fence int64) (h holding, err error) {
 
 // Report is one message from an agent. It is untrusted: the role decides what it may contain.
 type Report struct {
-	Type    string   `json:"type"` // progress | stuck | look | plan | handoff | verdict | reply
+	Type    string   `json:"type"` // progress | saved | stuck | look | plan | handoff | verdict | reply
 	Text    string   `json:"text,omitempty"`
 	URLs    []string `json:"urls,omitempty"`    // look: pages the planner wants to read first
 	Tasks   []Draft  `json:"tasks,omitempty"`   // plan
 	About   *About   `json:"about,omitempty"`   // plan
 	Changed string   `json:"changed,omitempty"` // handoff
-	Patch   []byte   `json:"patch,omitempty"`   // handoff: every change to the files
+	Patch   []byte   `json:"patch,omitempty"`   // handoff, saved: every change to the files
 	Risk    string   `json:"risk,omitempty"`    // handoff
 	Need    string   `json:"need,omitempty"`    // stuck: what would let it carry on
 	Pass    bool     `json:"pass,omitempty"`    // verdict
 	Checks  []Check  `json:"checks,omitempty"`  // verdict
 
 	// The commit that was handed over, or that was checked. We fill this in: an agent cannot.
-	Work string `json:"-"`
+	Work  string           `json:"-"`
+	Files []project.Change `json:"-"` // saved: what is in it
 }
 
 // About explains a plan to its owner, who may know nothing about the subject.
@@ -597,6 +604,11 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 		switch {
 		case r.Type == "progress":
 			t.emit(e, body{"text": r.Text})
+			return nil
+		case r.Type == "saved" && h.role == "worker":
+			// Unfinished. Nobody checks it, but if this run is cut off, the next one starts from it.
+			t.emit(e, body{"work": r.Work, "files": r.Files[:min(len(r.Files), maxFiles)], "count": len(r.Files)})
+			t.do(`UPDATE task SET work = ? WHERE id = ?`, r.Work, h.task)
 			return nil
 		case r.Type == "stuck":
 			// Every role may stop honestly. If claiming success were the only way out, agents would claim it.

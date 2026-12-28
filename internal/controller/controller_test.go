@@ -499,3 +499,31 @@ func TestThePageTakesCommandsOnlyFromItself(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+// The second worker changes nothing. It can only succeed if it has the files of the first.
+func TestTheNextWorkerCarriesOnFromTheFilesOfOneThatDied(t *testing.T) {
+	s := open(t, t.TempDir())
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "one"))
+	team := fakes()
+	once := filepath.Join(t.TempDir(), "once")
+	for i := 1; i <= 2; i++ {
+		team[i].Command = []string{"/bin/bash", "-c", `read -r brief
+			if [[ $brief == *'"resume"'* ]]; then echo '{"type":"handoff","changed":"nothing more"}'; exit; fi
+			if [ ! -e "$1" ]; then touch "$1"; "$0" fake-agent <<<"$brief" | sed -u '/"type":"saved"/q'; exit; fi
+			"$0" fake-agent <<<"$brief"`, binary, once}
+	}
+	start(t, s, team, nil)
+	eventually(t, "the goal is achieved", func() bool { return count(t, s, "goal.achieved") == 1 })
+	events, _ := s.Events(0, 1000)
+	var resumed []string
+	for _, e := range events {
+		var b struct{ Brief store.Brief }
+		json.Unmarshal(e.Body, &b)
+		if e.Type == "run.started" && b.Brief.Role == "worker" && len(b.Brief.Resume) > 0 {
+			resumed = append(resumed, b.Brief.Resume...)
+		}
+	}
+	if len(resumed) < 2 || !strings.Contains(strings.Join(resumed, "\n"), "Making * and / go before + and -") {
+		t.Errorf("the next worker was told %q", resumed)
+	}
+}

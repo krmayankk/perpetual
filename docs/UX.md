@@ -27,6 +27,7 @@ and whether anything needs them. They never need a terminal or the raw record to
 
 | What happened | Fixed by |
 | --- | --- |
+| The steps did not show who was on which, for how long, or what was there already | #19 |
 | Nobody answered a note, so there was no way to ask what is going on | #18 |
 | The details panel jumped to the top whenever something happened | #14 |
 | The plan was written for the workers, and did not say what the result is good for | #14 |

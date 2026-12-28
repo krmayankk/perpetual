@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -267,6 +268,27 @@ func (p *Projects) File(goal int64, commit, path string) ([]byte, error) {
 		return nil, errors.New("not a commit")
 	}
 	return p.git(goal, nil, nil, "cat-file", "blob", commit+":"+path)
+}
+
+// Change says how much of one file a commit changed.
+type Change struct {
+	Path    string `json:"path"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+}
+
+// Changes lists the files a commit changed.
+func (p *Projects) Changes(goal int64, commit string) (out []Change, err error) {
+	raw, err := p.git(goal, nil, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", commit+"^1", commit)
+	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
+		if f := strings.SplitN(line, "\t", 3); len(f) == 3 {
+			c := Change{Path: f[2]}
+			c.Added, _ = strconv.Atoi(f[0]) // "-" if it is not text
+			c.Removed, _ = strconv.Atoi(f[1])
+			out = append(out, c)
+		}
+	}
+	return out, err
 }
 
 // Diff shows what commit changed.

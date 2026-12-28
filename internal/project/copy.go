@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 )
 
 // Packed is the environment variable that tells an agent where its copy of the project is packed.
@@ -65,3 +66,32 @@ func (c *Copy) Patch() ([]byte, error) {
 	}
 	return run(c.dir, append(at, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "FETCH_HEAD")...)
 }
+
+// SaveEvery is how much work an agent can lose at most, if it is cut off.
+const SaveEvery = 10 * time.Second
+
+// Save sends every change so far, now and then, until stop is called. After stop it sends nothing more.
+func (c *Copy) Save(every time.Duration, send func(patch []byte)) (stop func()) {
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(every)
+		defer t.Stop()
+		var last []byte
+		for {
+			select {
+			case <-quit:
+				return
+			case <-t.C:
+			}
+			// It can fail because a file goes away while we read it. The next time will do.
+			if patch, err := c.Patch(); err == nil && len(patch) > 0 && len(patch) <= maxSave && !bytes.Equal(patch, last) {
+				last = patch
+				send(patch)
+			}
+		}
+	}()
+	return func() { close(quit); <-done }
+}
+
+const maxSave = 8 << 20 // more than this is build results, and not worth sending again and again
