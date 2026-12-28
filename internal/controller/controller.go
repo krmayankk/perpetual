@@ -293,19 +293,25 @@ func (c *Controller) listen(ctx context.Context, g *store.Grant, f *files, out i
 		if f.leaks(lines.Bytes()) {
 			return leaked
 		}
-		r.Work = f.commit
+		if r.Type == "saved" {
+			if ok, err := c.save(g, f, &r); err != nil {
+				return err.Error()
+			} else if !ok {
+				continue
+			}
+		} else {
+			r.Work = f.commit
+		}
 		// Nothing changed is fine if its copy held an earlier try: it says that one was right, so check it again.
 		if r.Type == "handoff" && (len(r.Patch) > 0 || !f.tried) {
 			var err error
 			if r.Work, err = c.Projects.Apply(g.Goal, f.commit, r.Patch, g.Brief.Task+"\n\n"+r.Changed); err != nil {
 				return err.Error()
 			}
-			if f.secret != "" { // in the files, because a patch may hold them compressed
-				if found, err := c.Projects.Holds(g.Goal, r.Work, f.secret); err != nil {
-					return err.Error()
-				} else if found {
-					return leaked
-				}
+			if found, err := c.holds(g, f, r.Work); err != nil {
+				return err.Error()
+			} else if found {
+				return leaked
 			}
 		}
 		done, err := c.Store.Accept(g.Run, g.Fence, r)
@@ -333,6 +339,30 @@ func (c *Controller) listen(ctx context.Context, g *store.Grant, f *files, out i
 		return "what it sent is too large"
 	}
 	return "it ended without a result"
+}
+
+// holds looks for the agent's login in the files, because a patch may hold them compressed.
+func (c *Controller) holds(g *store.Grant, f *files, commit string) (bool, error) {
+	if f.secret == "" {
+		return false, nil
+	}
+	return c.Projects.Holds(g.Goal, commit, f.secret)
+}
+
+// save keeps unfinished files. It returns false for files we would not accept: halfway, that is not a failure.
+func (c *Controller) save(g *store.Grant, f *files, r *store.Report) (ok bool, err error) {
+	r.Work, err = c.Projects.Apply(g.Goal, f.commit, r.Patch, "Unfinished: "+g.Brief.Task)
+	if errors.Is(err, project.ErrBadPatch) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if found, err := c.holds(g, f, r.Work); err != nil || found {
+		return false, err
+	}
+	r.Files, err = c.Projects.Changes(g.Goal, r.Work)
+	return err == nil, err
 }
 
 // look downloads the pages a planner asked for and puts them into the project.
@@ -461,6 +491,8 @@ func (c *Controller) files(g *store.Grant) (*files, error) {
 		}
 		if len(conflicts) == 0 {
 			f.commit, f.tried = commit, true
+		} else {
+			g.Brief.Resume = nil // it cannot be combined with what others finished, so it starts again
 		}
 	} else if g.Brief.Role == "verifier" {
 		return nil, errors.New("there is nothing to check")

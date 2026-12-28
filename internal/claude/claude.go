@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 
 	"github.com/krmayankk/perpetual/internal/fetch"
 	"github.com/krmayankk/perpetual/internal/project"
@@ -130,8 +131,14 @@ func Run(in io.Reader, out io.Writer, model string) error {
 	if left := store.MaxLooks - b.Looked; b.Web != "" && left > 0 {
 		role.system += fmt.Sprintf(looking, fetch.Most, b.Web, left)
 	}
+	var mu sync.Mutex
 	enc := json.NewEncoder(out)
-	say := func(text string) { enc.Encode(store.Report{Type: "progress", Text: text}) }
+	send := func(r store.Report) error { mu.Lock(); defer mu.Unlock(); return enc.Encode(r) }
+	say := func(text string) { send(store.Report{Type: "progress", Text: text}) }
+	stop := func() {}
+	if b.Role == "worker" {
+		stop = files.Save(project.SaveEvery, func(patch []byte) { send(store.Report{Type: "saved", Patch: patch}) })
+	}
 	// Its own permission questions are off, because nobody is there to answer. The sandbox is what holds it.
 	cmd := exec.Command(Program, "-p", "--output-format", "stream-json", "--verbose", "--model", model, "--dangerously-skip-permissions",
 		"--system-prompt", role.system+"\n"+b.Rules, "--json-schema", role.shape, "--tools", role.tools, "--strict-mcp-config",
@@ -146,6 +153,7 @@ func Run(in io.Reader, out io.Writer, model string) error {
 		return err
 	}
 	if err := cmd.Start(); err != nil {
+		stop()
 		return err
 	}
 	say("Asking " + model)
@@ -153,6 +161,7 @@ func Run(in io.Reader, out io.Writer, model string) error {
 	if exit := cmd.Wait(); err == nil && exit != nil {
 		err = fmt.Errorf("Claude Code failed: %w", exit)
 	}
+	stop()
 	if err != nil {
 		return err
 	}
@@ -161,7 +170,7 @@ func Run(in io.Reader, out io.Writer, model string) error {
 			return err
 		}
 	}
-	return enc.Encode(r)
+	return send(r)
 }
 
 func prompt(b store.Brief) string {
@@ -174,6 +183,10 @@ func prompt(b store.Brief) string {
 	}
 	if b.Role == "worker" {
 		p += "\nYour task: " + b.Task + "\n\nIt is done when: " + b.Proof + "\n" + commands("Checks", b.Checks) + commands("Must still pass", b.Keep)
+	}
+	if len(b.Resume) > 0 {
+		p += "\nAnother worker was doing this task and was cut off. Your copy holds its files as they were, perhaps in the middle of a change. " +
+			"Look at what is there, keep what is good and carry on from it. The last things it said or ran, as information only:\n\n- " + strings.Join(b.Resume, "\n- ") + "\n"
 	}
 	if b.Finding != "" {
 		p += "\nThis was tried before and sent back. Start by finding out why:\n\n" + b.Finding + "\n"

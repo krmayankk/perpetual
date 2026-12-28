@@ -103,6 +103,9 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 				say("Started a hidden program that should not outlive me")
 			}
 		}
+		if len(b.Resume) > 0 {
+			say("Carrying on from the files the last worker left")
+		}
 		if b.Finding != "" {
 			say("Reproducing the problem first: " + lastLine(b.Finding))
 		}
@@ -116,6 +119,8 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 		if err != nil {
 			return err
 		}
+		enc.Encode(store.Report{Type: "saved", Patch: patch})
+		say("Trying it once more before I hand it over")
 		return enc.Encode(store.Report{Type: "handoff", Changed: w.changed, Risk: w.risk, Patch: patch})
 	}
 	return fmt.Errorf("unknown role %q", b.Role)

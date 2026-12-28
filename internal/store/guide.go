@@ -92,3 +92,18 @@ func (t *tx) earlier(goal, task int64) (out []string) {
 	}
 	return out
 }
+
+// resume returns the last things said about a task whose last run was cut off in the middle, or nothing if
+// its files are a finished try.
+func (t *tx) resume(task int64) []string {
+	var run int64
+	if !t.get(`SELECT run FROM (SELECT type, run FROM event WHERE task = ? AND type IN ('saved', 'handoff') ORDER BY seq DESC LIMIT 1)
+	           WHERE type = 'saved'`, []any{task}, &run) {
+		return nil
+	}
+	out := t.texts(`SELECT seq FROM (SELECT seq FROM event WHERE run = ? AND type = 'progress' ORDER BY seq DESC LIMIT 15) ORDER BY seq`, run)
+	for i := range out {
+		out[i] = cut(out[i], 1000)
+	}
+	return append(out, "(It was cut off here.)")
+}

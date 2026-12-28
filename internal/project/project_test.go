@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func must(t *testing.T, err error) {
@@ -127,5 +128,34 @@ func TestSideBySideWorkIsMergedOrReported(t *testing.T) {
 	must(t, err)
 	if _, conflicts, err = p.Merge(1, top, clash, "m"); err != nil || !slices.Equal(conflicts, []string{"a"}) {
 		t.Fatal(conflicts, err)
+	}
+}
+
+func TestUnfinishedWorkIsSavedAsItChanges(t *testing.T) {
+	p, head := start(t)
+	pack, dir := filepath.Join(t.TempDir(), "pack"), t.TempDir()
+	must(t, p.Pack(1, head, pack))
+	t.Setenv(Packed, pack)
+	c, err := Unpack(dir)
+	must(t, err)
+	saved := make(chan []byte, 100)
+	stop := c.Save(time.Millisecond, func(patch []byte) { saved <- patch })
+	for i, text := range []string{"one\n", "one\ntwo\n"} {
+		must(t, os.WriteFile(filepath.Join(dir, "new name"), []byte(text), 0o644))
+		commit, err := p.Apply(1, head, <-saved, "x")
+		must(t, err)
+		// A save can catch the file while it is empty, just before it is written.
+		if got, _ := p.Changes(1, commit); len(got) == 1 && got[0].Added == 0 {
+			commit, err = p.Apply(1, head, <-saved, "x")
+			must(t, err)
+		}
+		if got, err := p.Changes(1, commit); err != nil || len(got) != 1 || got[0] != (Change{"new name", i + 1, 0}) {
+			t.Fatalf("%v %v", got, err)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	stop()
+	if n := len(saved); n != 0 {
+		t.Errorf("%d saves without a change", n)
 	}
 }
