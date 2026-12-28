@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/krmayankk/perpetual/internal/fetch"
 	_ "modernc.org/sqlite" // pure Go, so the harness stays one static binary
 )
 
@@ -32,6 +33,9 @@ const (
 	maxStrikes = 3  // then the task waits for a person
 	maxTasks   = 50 // in one plan
 	maxChecks  = 20 // for one task
+
+	// MaxLooks is how often the planner of one goal may ask for web pages.
+	MaxLooks = 3
 )
 
 var (
@@ -81,9 +85,9 @@ func Open(home string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	// Data from before the agents had files.
+	// Data from older versions.
 	for _, c := range [][2]string{{"goal", "head TEXT NOT NULL DEFAULT ''"}, {"task", "checks TEXT NOT NULL DEFAULT '[]'"},
-		{"task", "work TEXT NOT NULL DEFAULT ''"}, {"run", "base TEXT NOT NULL DEFAULT ''"}} {
+		{"task", "work TEXT NOT NULL DEFAULT ''"}, {"run", "base TEXT NOT NULL DEFAULT ''"}, {"goal", "web TEXT NOT NULL DEFAULT ''"}} {
 		var have bool
 		name, _, _ := strings.Cut(c[1], " ")
 		err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, c[0], name).Scan(&have)
@@ -216,8 +220,9 @@ func (t *tx) halted() (on bool) {
 	return on
 }
 
-// AddGoal accepts a goal and its first task: working out a plan.
-func (s *Store) AddGoal(r Request, text string) error {
+// AddGoal accepts a goal and its first task: working out a plan. Its planner may have public pages
+// from the sites, where "*" is any site and none means no web at all.
+func (s *Store) AddGoal(r Request, text string, sites ...string) error {
 	return s.once(r, func(t *tx) (string, error) {
 		if t.halted() {
 			return "", ErrHalted
@@ -226,8 +231,9 @@ func (s *Store) AddGoal(r Request, text string) error {
 			return "", fmt.Errorf("%w: a goal needs some text", ErrInvalid)
 		}
 		var goal int64
-		t.get(`INSERT INTO goal (text) VALUES (?) RETURNING id`, []any{text}, &goal)
-		event := t.emit(Event{Type: "goal.added", Actor: "human", Recipient: "controller", Goal: goal}, body{"text": text})
+		web := strings.Join(sites, ",")
+		t.get(`INSERT INTO goal (text, web) VALUES (?, ?) RETURNING id`, []any{text, web}, &goal)
+		event := t.emit(Event{Type: "goal.added", Actor: "human", Recipient: "controller", Goal: goal}, body{"text": text, "web": web})
 		t.addTask(goal, "plan", Draft{Title: "Plan the work", Proof: "Every task has one outcome and a way to prove it"}, event, nil)
 		return event, nil
 	})
@@ -319,6 +325,8 @@ type Brief struct {
 	Attempt int64     `json:"attempt"`
 	Finding string    `json:"finding,omitempty"` // why the last attempt was rejected
 	Notes   []string  `json:"notes,omitempty"`   // guidance from the owner
+	Web     string    `json:"web,omitempty"`     // planner: the sites it may have pages from
+	Looked  int       `json:"looked,omitempty"`  // planner: how often it has asked for pages
 	Rules   string    `json:"rules"`
 }
 
@@ -377,6 +385,10 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 			}
 		}
 		g.Brief.Role, g.Brief.Attempt, g.Brief.Rules = role, strikes+1, Rules
+		if role == "planner" {
+			t.get(`SELECT web FROM goal WHERE id = ?`, []any{goal}, &g.Brief.Web)
+			t.get(`SELECT count(*) FROM event WHERE goal = ? AND type = 'look'`, []any{goal}, &g.Brief.Looked)
+		}
 		if role == "verifier" {
 			g.Brief.Finding = "" // judge the work, not its history
 		}
@@ -451,15 +463,16 @@ func (t *tx) held(run, fence int64) (h holding, err error) {
 
 // Report is one message from an agent. It is untrusted: the role decides what it may contain.
 type Report struct {
-	Type    string  `json:"type"` // progress | stuck | plan | handoff | verdict
-	Text    string  `json:"text,omitempty"`
-	Tasks   []Draft `json:"tasks,omitempty"`   // plan
-	Changed string  `json:"changed,omitempty"` // handoff
-	Patch   []byte  `json:"patch,omitempty"`   // handoff: every change to the files
-	Risk    string  `json:"risk,omitempty"`    // handoff
-	Need    string  `json:"need,omitempty"`    // stuck: what would let it carry on
-	Pass    bool    `json:"pass,omitempty"`    // verdict
-	Checks  []Check `json:"checks,omitempty"`  // verdict
+	Type    string   `json:"type"` // progress | stuck | look | plan | handoff | verdict
+	Text    string   `json:"text,omitempty"`
+	URLs    []string `json:"urls,omitempty"`    // look: pages the planner wants to read first
+	Tasks   []Draft  `json:"tasks,omitempty"`   // plan
+	Changed string   `json:"changed,omitempty"` // handoff
+	Patch   []byte   `json:"patch,omitempty"`   // handoff: every change to the files
+	Risk    string   `json:"risk,omitempty"`    // handoff
+	Need    string   `json:"need,omitempty"`    // stuck: what would let it carry on
+	Pass    bool     `json:"pass,omitempty"`    // verdict
+	Checks  []Check  `json:"checks,omitempty"`  // verdict
 
 	// The commit that was handed over, or that was checked. We fill this in: an agent cannot.
 	Work string `json:"-"`
@@ -505,6 +518,17 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 			event := t.emit(e, body{"text": r.Text, "need": r.Need})
 			t.endRun(run, "stuck", "", event)
 			t.block(h.goal, h.task, event, r.Text, r.Need)
+		case r.Type == "look" && h.role == "planner":
+			// Recorded, and counted, before anything is downloaded. Saved ends the run.
+			var web string
+			var looked int
+			t.get(`SELECT web FROM goal WHERE id = ?`, []any{h.goal}, &web)
+			t.get(`SELECT count(*) FROM event WHERE goal = ? AND type = 'look'`, []any{h.goal}, &looked)
+			if web == "" || looked >= MaxLooks || len(r.URLs) == 0 || len(r.URLs) > fetch.Most {
+				return fmt.Errorf("%w: a planner may ask for 1 to %d pages, %d times, if you let the goal use the web", ErrInvalid, fetch.Most, MaxLooks)
+			}
+			t.emit(e, body{"text": r.Text, "urls": r.URLs})
+			return nil
 		case r.Type == "plan" && h.role == "planner":
 			err = t.plan(e, h, r)
 		case r.Type == "handoff" && h.role == "worker":
@@ -524,6 +548,44 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 		return err
 	})
 	return done && err == nil, err
+}
+
+// Saved ends a planner's run with the pages it asked for. They are in the project at commit head, and
+// the planner starts again with them.
+func (s *Store) Saved(g *Grant, head string, pages []fetch.Page) error {
+	return s.write(func(t *tx) error {
+		h, err := t.held(g.Run, g.Fence)
+		if err != nil {
+			return err
+		}
+		event := t.emit(Event{Type: "pages.saved", Actor: "controller", Recipient: h.agent, Goal: h.goal, Task: h.task, Run: g.Run, Cause: h.started},
+			body{"pages": pages, "head": head, "state": "ready"})
+		t.do(`UPDATE goal SET head = ? WHERE id = ?`, head, h.goal)
+		t.settle(h.task, "ready", event)
+		t.endRun(g.Run, "succeeded", "", event)
+		return nil
+	})
+}
+
+// Pages lists every page saved for a goal so far.
+func (s *Store) Pages(goal int64) (pages []fetch.Page, err error) {
+	rows, err := s.db.Query(`SELECT body FROM event WHERE goal = ? AND type = 'pages.saved' ORDER BY seq`, goal)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		var b struct{ Pages []fetch.Page }
+		if err = rows.Scan(&raw); err == nil {
+			err = json.Unmarshal(raw, &b)
+		}
+		if err != nil {
+			return nil, err
+		}
+		pages = append(pages, b.Pages...)
+	}
+	return pages, rows.Err()
 }
 
 func (t *tx) plan(e Event, h holding, r Report) error {

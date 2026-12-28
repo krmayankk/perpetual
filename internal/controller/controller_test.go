@@ -10,12 +10,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/krmayankk/perpetual/internal/controller"
+	"github.com/krmayankk/perpetual/internal/fetch"
 	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/store"
 )
@@ -144,6 +147,116 @@ func TestRightWorkThatWasRejectedIsCheckedAgain(t *testing.T) {
 	eventually(t, "the goal is achieved", func() bool { return count(t, s, "goal.achieved") == 1 })
 	if n := count(t, s, "task.returned"); n != 2 { // the wrong rejection, and the scripted one
 		t.Errorf("%d rejections", n)
+	}
+}
+
+// site stands in for the web. It serves a page with one link, and keeps what it was asked for.
+type site struct {
+	mu    sync.Mutex
+	asked []string
+	wait  chan struct{} // if set, it answers only when the run is stopped
+}
+
+func (w *site) Get(ctx context.Context, sites string, urls []string) (out []fetch.Page) {
+	w.mu.Lock()
+	w.asked = append(w.asked, urls...)
+	w.mu.Unlock()
+	if w.wait != nil {
+		<-ctx.Done()
+		close(w.wait)
+	}
+	for _, u := range urls {
+		out = append(out, fetch.Page{URL: u, File: fetch.Folder + "/page.html", Bytes: 1, Body: []byte(`<a href="/next">` + u)})
+	}
+	return out
+}
+
+func TestAPlannerGetsWebPagesBeforeItPlans(t *testing.T) {
+	s, web := open(t, t.TempDir()), &site{}
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "one", "example.com"))
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "2"}, "two"))
+	start(t, s, fakes(), func(c *controller.Controller) { c.Web = web })
+	eventually(t, "both goals achieved", func() bool { return count(t, s, "goal.achieved") == 2 })
+	if !slices.Equal(web.asked, []string{"https://example.com/"}) {
+		t.Errorf("asked for %v", web.asked)
+	}
+	heads, err := s.Heads()
+	must(t, err)
+	p := project.Open(s.Home)
+	files, err := p.Files(1, heads[1])
+	must(t, err)
+	if !slices.Equal(files, []string{"calc.py", "research/page.html", "research/pages.json"}) {
+		t.Errorf("the project holds %v", files)
+	}
+}
+
+// I11: what a planner has read could tell it to send something out in an address.
+func TestAfterReadingAPageOnlyLinksCanBeFollowed(t *testing.T) {
+	s, web := open(t, t.TempDir()), &site{}
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "see https://goal.com/doc.", "*"))
+	start(t, s, shell(`read -r brief
+		case "$brief" in
+		*'"looked":3'*) sleep 60;;
+		*'"looked":'*) echo '{"type":"look","urls":["https://a.com/next","https://goal.com/doc","https://evil.com/?stolen=1","https://a.com/next?x=1"]}';;
+		*) echo '{"type":"look","urls":["https://a.com/first"]}';;
+		esac`), func(c *controller.Controller) { c.Web = web })
+	eventually(t, "it has looked three times", func() bool { return count(t, s, "pages.saved") == 3 })
+	web.mu.Lock()
+	defer web.mu.Unlock()
+	next := []string{"https://a.com/next", "https://goal.com/doc"}
+	if want := append(append([]string{"https://a.com/first"}, next...), next...); !slices.Equal(web.asked, want) {
+		t.Errorf("asked for %v", web.asked)
+	}
+	pages, err := s.Pages(1)
+	must(t, err)
+	names := map[string]int{}
+	for _, p := range pages {
+		names[p.File]++
+	}
+	if len(pages) != 9 || names[""] != 4 {
+		t.Errorf("%d pages, %v", len(pages), names)
+	}
+	delete(names, "")
+	for f, n := range names {
+		if n > 1 {
+			t.Errorf("%s was replaced", f)
+		}
+	}
+}
+
+func TestLookingHasLimits(t *testing.T) {
+	for why, c := range map[string]struct{ sites, script string }{
+		"no web":   {"", `echo '{"type":"look","urls":["https://a.com/"]}'`},
+		"no pages": {"*", `echo '{"type":"look","urls":[]}'`},
+		"many":     {"*", `echo '{"type":"look","urls":["1","2","3","4","5","6","7","8","9","10","11"]}'`},
+	} {
+		t.Run(why, func(t *testing.T) {
+			s, web := open(t, t.TempDir()), &site{}
+			must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g", c.sites))
+			start(t, s, shell("read -r b; "+c.script), func(c *controller.Controller) { c.Web = web })
+			eventually(t, "the owner is asked", func() bool { return count(t, s, "task.blocked") == 1 })
+			if web.mu.Lock(); len(web.asked) > 0 {
+				t.Errorf("asked for %v", web.asked)
+			}
+			web.mu.Unlock()
+		})
+	}
+}
+
+// I6: stopping also ends what the harness does on an agent's behalf.
+func TestI6AKillEndsADownload(t *testing.T) {
+	s, web := open(t, t.TempDir()), &site{wait: make(chan struct{})}
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g", "*"))
+	start(t, s, shell(`read -r b; echo '{"type":"look","urls":["https://a.com/"]}'; sleep 60`), func(c *controller.Controller) { c.Web = web })
+	eventually(t, "it is downloading", func() bool { return count(t, s, "look") == 1 })
+	must(t, s.Kill(store.Request{Source: "t", ID: "k"}, 0))
+	select {
+	case <-web.wait:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download carries on")
+	}
+	if count(t, s, "pages.saved") != 0 {
+		t.Error("its pages were saved")
 	}
 }
 

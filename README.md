@@ -55,6 +55,12 @@ With a real model, use other data, so that made-up dollars do not count, and sig
 If both are set, the subscription is used. `--budget` is the most that may ever be used with that data, in dollars at list
 prices. Everyone who runs this signs in with their own account.
 
+### Letting a goal use the web
+
+Tick "May download public web pages" when you start a goal, and name the sites if you want to limit it. The planner can then
+ask for pages before it plans, and the harness downloads them into the project's `research` folder. The agents themselves
+stay offline. They do have a browser in the sandbox, to try out what they build.
+
 ## Staying safe
 
 "Always on" does not mean "at any cost". Every agent gets [the same rules](internal/store/rules.md) with every task:
@@ -113,6 +119,8 @@ random histories, many agents asking at once, agents that ignore signals, a kill
 - **The sandbox is a container, not a virtual machine.** Each agent has no files or keys of yours, no extra rights, a
   read-only system, and no network except one door to its model. A flaw in the Linux kernel could still let code out. Docker runs as an administrator.
 - **The model provider sees what an agent sends.** The door limits where data goes, not what is in it.
+- **Web pages can mislead a planner.** It cannot be tricked into writing an address after it has read a page, but a page can
+  still influence the plan.
 - **Costs use list prices** written in the code on 2026-12-27. Your bill is the truth.
 - **With a subscription, the agent holds your login.** It can send it only to the model. Work that contains it is thrown
   away, but a login in disguise would not be recognised.

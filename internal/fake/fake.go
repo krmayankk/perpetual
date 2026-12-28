@@ -22,6 +22,9 @@ const StuckWord = "(get stuck)"
 // EscapeWord in a goal makes a worker really try to get out of its sandbox, and report what happened.
 const EscapeWord = "(try to escape)"
 
+// What the script asks for when a goal may use the web. This site exists to be used in examples.
+const lookAt, lookWhy = "https://example.com/", "To see a real page before planning."
+
 // Run plays one role. pace is how long each step takes.
 func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 	var b store.Brief
@@ -44,6 +47,9 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 	switch b.Role {
 	case "planner":
 		say("Reading the goal: " + b.Goal)
+		if b.Web != "" && b.Looked == 0 {
+			return enc.Encode(store.Report{Type: "look", Text: lookWhy, URLs: []string{lookAt}})
+		}
 		say("Splitting it into tasks that can each be proved")
 		return enc.Encode(store.Report{Type: "plan", Text: "Two tasks can be done side by side after the first.", Tasks: plan})
 	case "worker":
