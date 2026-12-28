@@ -342,7 +342,7 @@ func TestI11ALoginInTheWorkIsThrownAway(t *testing.T) {
 	}
 }
 
-func TestAnUnaffordableModelCallAsksTheOwner(t *testing.T) {
+func TestAnUnaffordableModelCallAsksTheOwnerAndCarriesOnWithMore(t *testing.T) {
 	if _, err := exec.LookPath("claude"); err != nil {
 		t.Skip("no Claude Code here")
 	}
@@ -355,6 +355,8 @@ func TestAnUnaffordableModelCallAsksTheOwner(t *testing.T) {
 		last := events[len(events)-1]
 		return last.Type == "task.blocked" && strings.Contains(string(last.Body), "spending limit")
 	})
+	must(t, s.SetBudget(store.Request{Source: "t", ID: "more"}, 20e6)) // while the harness runs
+	eventually(t, "the goal is achieved", time.Minute, func() bool { return achieved(t, s) })
 }
 
 // The door leads to the model only, and an agent has no key to use elsewhere.
@@ -364,7 +366,8 @@ func TestTheDoorIsTheOnlyWayOut(t *testing.T) {
 	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
 	g, err := s.Next("planner", "planner", time.Minute)
 	must(t, err)
-	d := &door.Door{Store: s, Upstream: "http://127.0.0.1:1", Model: "claude-opus-5-6", Limit: 1e6, Sign: func(http.Header) {}}
+	must(t, s.SetBudget(store.Request{Source: "t", ID: "b"}, 1e6))
+	d := &door.Door{Store: s, Upstream: "http://127.0.0.1:1", Model: "claude-opus-5-6", Sign: func(http.Header) {}}
 	socket, shut, err := d.Open(g.Run, g.Fence)
 	must(t, err)
 	defer shut()

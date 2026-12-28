@@ -634,16 +634,33 @@ func TestAQuestionToTheOwnerIsShort(t *testing.T) {
 	}
 }
 
-func TestAUsedUpBudgetAsksOnceAndIsNotAFailure(t *testing.T) {
+func TestAUsedUpBudgetAsksOnceAndRaisingItCarriesOn(t *testing.T) {
 	s := open(t)
+	must(t, s.SetBudget(Request{"t", "b"}, 1000))
 	must(t, s.AddGoal(Request{"t", "1"}, "g"))
 	g := next(t, s, "planner")
-	must(t, s.Fail(g.Run, "failed", "it ended without a result: "+ErrBudget.Error()+": $49 of $50"))
+	id, err := s.Reserve(g.Run, g.Fence, 900)
+	must(t, err)
+	must(t, s.Settle(id, Usage{Micros: 900}))
+	_, err = s.Reserve(g.Run, g.Fence, 200)
+	if !errors.Is(err, ErrBudget) {
+		t.Fatal(err)
+	}
+	must(t, s.Fail(g.Run, "failed", "it ended without a result: "+err.Error()))
+	for _, wrong := range []int64{0, -5, maxBudget + 1} {
+		if err := s.SetBudget(Request{"t", fmt.Sprint(wrong)}, wrong); !errors.Is(err, ErrInvalid) {
+			t.Errorf("a budget of %d: %v", wrong, err)
+		}
+	}
+	must(t, s.SetBudget(Request{"t", "2"}, 900)) // still nothing left
 	if got := state(t, s, "task", g.Task); got != "blocked" {
 		t.Fatal(got)
 	}
-	must(t, s.Answer(Request{"t", "2"}, g.Task, "carry on"))
+	must(t, s.SetBudget(Request{"t", "3"}, 2000))
 	if g = next(t, s, "planner"); g.Brief.Attempt != 1 {
 		t.Errorf("it counted as attempt %d", g.Brief.Attempt)
+	}
+	if _, err := s.Reserve(g.Run, g.Fence, 200); err != nil {
+		t.Error(err)
 	}
 }

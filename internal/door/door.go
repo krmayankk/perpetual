@@ -26,10 +26,9 @@ type Door struct {
 	Store    *store.Store      `json:"-"`
 	Upstream string            `json:"-"` // the provider, such as https://api.anthropic.com
 	Model    string            `json:"model"`
-	Limit    int64             `json:"limit"` // millionths of a dollar, for everything ever spent in this home
-	Free     bool              `json:"free"`  // the provider is made up, so the dollars are too
-	Sign     func(http.Header) `json:"-"`     // adds the credential
-	Login    string            `json:"-"`     // or the one login that may pass through, which the agent holds itself
+	Free     bool              `json:"free"` // the provider is made up, so the dollars are too
+	Sign     func(http.Header) `json:"-"`    // adds the credential
+	Login    string            `json:"-"`    // or the one login that may pass through, which the agent holds itself
 }
 
 // price is dollars per million tokens, which is also millionths of a dollar per token.
@@ -94,7 +93,7 @@ func (d *Door) pass(w http.ResponseWriter, r *http.Request, run, fence int64) {
 		refuse(w, http.StatusForbidden, err.Error())
 		return
 	}
-	id, err := d.Store.Reserve(run, fence, most, d.Limit)
+	id, err := d.Store.Reserve(run, fence, most)
 	if err != nil {
 		refuse(w, http.StatusForbidden, err.Error())
 		return

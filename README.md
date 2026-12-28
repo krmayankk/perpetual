@@ -56,7 +56,7 @@ With a real model, use other data, so that made-up dollars do not count, and sig
 | The agent can read it | Yes, so prefer a key for goals or code you do not trust | No |
 
 If both are set, the subscription is used. `--budget` is the most that may ever be used with that data, in dollars at list
-prices. Everyone who runs this signs in with their own account.
+prices. You can raise it on the page while it runs. Everyone who runs this signs in with their own account.
 
 ### Letting a goal use the web
 

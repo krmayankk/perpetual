@@ -51,6 +51,7 @@ func open(t *testing.T, limit int64, provider http.HandlerFunc) *setup {
 	s, err := store.Open(t.TempDir())
 	must(t, err)
 	t.Cleanup(func() { s.Close() })
+	must(t, s.SetBudget(store.Request{Source: "t", ID: "b"}, limit))
 	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "g"))
 	g, err := s.Next("planner", "planner", time.Minute)
 	must(t, err)
@@ -61,7 +62,7 @@ func open(t *testing.T, limit int64, provider http.HandlerFunc) *setup {
 		provider(w, r)
 	}))
 	t.Cleanup(up.Close)
-	x.Door = &Door{Store: s, Upstream: up.URL, Model: "claude-sonnet-5-6", Limit: limit,
+	x.Door = &Door{Store: s, Upstream: up.URL, Model: "claude-sonnet-5-6",
 		Sign: func(h http.Header) { h.Set("X-Api-Key", "real-key") }}
 	socket, shut, err := x.Open(g.Run, g.Fence)
 	must(t, err)
@@ -224,7 +225,7 @@ func TestAStoppedRunCannotSpend(t *testing.T) {
 // A crash between sending a request and hearing its cost must not make it free.
 func TestAnUnsettledCallKeepsItsPlace(t *testing.T) {
 	x := open(t, 1e6, ok)
-	if _, err := x.Store.Reserve(x.run.Run, x.run.Fence, 995_000, x.Limit); err != nil {
+	if _, err := x.Store.Reserve(x.run.Run, x.run.Fence, 995_000); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := x.send(t, "POST", "/v1/messages", good); code != 403 {

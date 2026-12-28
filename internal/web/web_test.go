@@ -52,6 +52,7 @@ func history(t *testing.T) *store.Store {
 	}
 	do(s.Kill(req(), 0))
 	do(s.Release(req()))
+	do(s.SetBudget(req(), 5e6))
 	do(s.AddGoal(req(), hostile, "*"))
 	do(s.AddNote(req(), 1, "a note"))
 	p := project.Open(s.Home)

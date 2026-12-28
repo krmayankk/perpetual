@@ -314,25 +314,27 @@ func (s *Store) Ask(r Request, goal int64, text string) error {
 
 // Answer gives the owner's guidance on a blocked task and puts it back to work.
 func (s *Store) Answer(r Request, task int64, text string) error {
-	return s.once(r, func(t *tx) (string, error) {
-		var goal int64
-		var state, role, ended string
-		if !t.get(`SELECT t.goal, t.state, r.role, r.state FROM task t JOIN run r ON r.task = t.id
+	return s.once(r, func(t *tx) (string, error) { return t.answer(task, text) })
+}
+
+func (t *tx) answer(task int64, text string) (string, error) {
+	var goal int64
+	var state, role, ended string
+	if !t.get(`SELECT t.goal, t.state, r.role, r.state FROM task t JOIN run r ON r.task = t.id
 		           WHERE t.id = ? ORDER BY r.id DESC LIMIT 1`, []any{task}, &goal, &state, &role, &ended) || state != "blocked" {
-			return "", ErrGone
-		}
-		if text == "" {
-			return "", fmt.Errorf("%w: the answer is empty", ErrInvalid)
-		}
-		back := roles[role].from
-		if ended == "succeeded" { // the verifier did its job and rejected the work, so the work is redone
-			back = "ready"
-		}
-		event := t.emit(Event{Type: "answer", Actor: "human", Recipient: "controller", Goal: goal, Task: task},
-			body{"text": text, "state": back})
-		t.do(`UPDATE task SET state = ?, strikes = 0, cause = ? WHERE id = ?`, back, event, task)
-		return event, nil
-	})
+		return "", ErrGone
+	}
+	if text == "" {
+		return "", fmt.Errorf("%w: the answer is empty", ErrInvalid)
+	}
+	back := roles[role].from
+	if ended == "succeeded" { // the verifier did its job and rejected the work, so the work is redone
+		back = "ready"
+	}
+	event := t.emit(Event{Type: "answer", Actor: "human", Recipient: "controller", Goal: goal, Task: task},
+		body{"text": text, "state": back})
+	t.do(`UPDATE task SET state = ?, strikes = 0, cause = ? WHERE id = ?`, back, event, task)
+	return event, nil
 }
 
 // Kill stops one goal, or everything if goal is 0. When it returns, nothing in scope can start
@@ -933,8 +935,7 @@ func (s *Store) Fail(run int64, state, why string) error {
 		back := roles[role].from
 		if strings.Contains(why, ErrBudget.Error()) { // trying again would fail the same way, and it is nobody's fault
 			t.block(goal, task, started, Report{Problem: "The budget is used up", Text: "Nothing is wrong with the work, and what was made so far is kept.",
-				Need:      "To go on, close the harness, start it again with a higher --budget, and then press the button.",
-				Recommend: "The budget is higher now. Carry on.", Details: why}.question())
+				Need: "How much may be used in all?", Details: why}.question())
 			return nil
 		}
 		if state == "failed" {
