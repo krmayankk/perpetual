@@ -22,13 +22,15 @@ and whether anything needs them. They never need a terminal or the raw record to
 | 11 | The box for a goal is two lines high | It grows with the text |
 | 12 | A page left open during an upgrade stays old and does not say so | It reloads itself, or says that it is out of date |
 | 14 | A check that contradicts the plan stops the work and lands on you | The planner corrects its own mistake, and tells you |
-| 13 | At the spending cap, steps fail | Agents wait with their work intact, and you can raise the cap in the page |
+| 13 | At the spending cap, steps stop until you restart with a higher one | Agents wait with their work intact, and you can raise the cap in the page |
 
 ## Fixed
 
 | What happened | Fixed by |
 | --- | --- |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |
+| A question covered half the page, whatever you were looking at | #20 |
+| A used-up budget looked like a step that had failed three times | #20 |
 | The steps did not show who was on which, for how long, or what was there already | #19 |
 | Nobody answered a note, so there was no way to ask what is going on | #18 |
 | The details panel jumped to the top whenever something happened | #14 |
