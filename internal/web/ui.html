@@ -38,6 +38,8 @@
   #view .asked { white-space: pre-wrap; border-left: 3px solid var(--line); padding-left: 12px; } #view h2.big { font-size: 22px; margin-top: 24px; } #view > p { max-width: 75ch; white-space: pre-wrap; }
   dialog { width: min(520px, 92vw); border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: inherit; padding: 20px; } dialog::backdrop { background: #0008; } dialog h2 { margin-top: 0; }
   dialog label { display: block; margin: 12px 0 4px; } dialog input[type=text], dialog select { display: block; width: 100%; max-width: none; margin-top: 4px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--raise); color: inherit; font: inherit; } dialog .row { margin-top: 18px; }
+  .report { max-width: 900px; } .report table { border-collapse: collapse; } .report td, .report th { border: 1px solid var(--line); padding: 5px 10px; text-align: left; vertical-align: top; } .wide-table { overflow-x: auto; margin: 8px 0; }
+  blockquote { margin: 8px 0; padding: 2px 14px; border-left: 3px solid var(--line); color: var(--dim); }
   .where { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
   #sites { width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: inherit; font: inherit; } #sites[hidden] { display: none; }
   textarea { width: 100%; min-height: 62px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
@@ -228,7 +230,7 @@ const tone = e => e.type === "verdict" ? (e.body.pass ? "good" : "bad") : /block
 
 // --- Views ---
 const TABS = {
-  chat: ["Chat", drawChat], team: ["Team", drawTeam], plan: ["Plan", drawPlan], conversation: ["Conversation", drawConversation], files: ["Files", drawFiles], record: ["Record", drawRecord], state: ["State", drawState],
+  chat: ["Chat", drawChat], team: ["Team", drawTeam], plan: ["Plan", drawPlan], conversation: ["Conversation", drawConversation], files: ["Files", drawFiles], results: ["Results", drawResults], record: ["Record", drawRecord], state: ["State", drawState],
 };
 for (const [key, [label]] of Object.entries(TABS)) {
   const b = btn("", label, () => { tab = key; remember(); draw(); }); b.role = "tab"; b.dataset.tab = key; document.querySelector("nav").append(b);
@@ -237,11 +239,19 @@ for (const [key, [label]] of Object.entries(TABS)) {
 // --- Chat: what matters, in the order it happened, and the answers to your questions. ---
 // Answers are written by a model, so they are untrusted too: this makes elements, never HTML.
 function md(text) {
-  const inline = (n, s) => { for (const [, bold, code, plain] of s.matchAll(/\*\*(.+?)\*\*|`([^`]+)`|([^*`]+|[*`])/gs)) n.append(bold ? el("b", "", bold) : code ? el("code", "", code) : plain); return n; };
+  const inline = (n, s) => { for (const [, bold, code, name, plain] of s.matchAll(/\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\([^)]*\)|([^*`[]+|[*`[])/gs)) n.append(bold ? el("b", "", bold) : code ? el("code", "", code) : (name || plain).replaceAll("&lt;", "<")); return n; };
   const out = [];
   text.split(/^```.*$/m).forEach((part, i) => {
     if (i % 2) { const t = part.replace(/^\n|\n$/g, ""), copy = btn("", "Copy", () => navigator.clipboard.writeText(t).then(() => { copy.textContent = "Copied"; })); return out.push(el("div", "block", "", el("pre", "", t), copy)); }
-    for (const p of part.split(/\n\s*\n/)) {
+    for (let p of part.split(/\n\s*\n/)) {
+      if (/^\|/.test(p)) {
+        const cells = l => l.replace(/^\||\|\s*$/g, "").split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, "|"));
+        const [head, , ...body] = p.trim().split("\n").map(cells), t = el("table");
+        if (head.some(Boolean)) t.append(el("tr", "", "", ...head.map(c => inline(el("th"), c))));
+        t.append(...body.map(r => el("tr", "", "", ...r.map(c => inline(el("td"), c))))); out.push(el("div", "wide-table", "", t)); continue;
+      }
+      if (/^>/.test(p)) { out.push(el("blockquote", "", "", ...md(p.replace(/^> ?/gm, "")))); continue; }
+      const title = /^(#+)\s+(.*)\s*$/.exec(p); if (title) { out.push(el("h2", title[1].length === 1 ? "big" : "", title[2])); continue; }
       let list = null, para = null;
       for (const l of p.split("\n")) {
         if (!l.trim()) continue;
@@ -447,6 +457,18 @@ function drawPlan(view) {
   view.append(el("h2", "", "Why this way"), el("p", "dim", plan.body.text));
 }
 
+// --- Results: how it was built, counted from the record. ---
+function drawResults(view) {
+  const last = events.findLast(e => e.goal === chosen && e.type !== "progress" && e.type !== "saved" && e.type !== "model.called");
+  if (!last) return view.append(el("p", "dim", "Start a goal to see its results."));
+  const got = get(`/report?goal=${chosen}&seq=${last.seq}`, "text");
+  if (!got) return view.append(el("p", "dim", "Counting"));
+  if (got.v === undefined) return view.append(el("p", "dim", "There is no plan yet, so there is nothing to count."));
+  const box = el("div", "report", "", ...md(got.v));
+  if (goals.get(chosen).state !== "active") box.prepend(btn("primary", "Publish to GitHub", offer));
+  view.append(box);
+}
+
 // --- Publishing. Only a person can do this, and sees first what would go. ---
 async function offer() {
   const d = $("publish"), goal = chosen, close = () => d.close(), row = (...k) => el("div", "row", "", ...k), title = el("h2", "", "Publish to GitHub"); title.id = "ptitle";
@@ -454,6 +476,7 @@ async function offer() {
   let o; try { const r = await fetch("/publish?goal=" + goal); o = await r.json(); if (!r.ok) o = {problem: o.error}; } catch { o = {problem: "The harness didn't answer"}; }
   if (o.problem) return d.replaceChildren(title, el("p", "bad", "This cannot be published: " + o.problem), row(btn("", "Close", close)));
   const note = el("p", "bad small"), what = [el("p", "", `${o.files.length} file${o.files.length === 1 ? "" : "s"}: ${o.files.slice(0, 12).join(", ")}${o.files.length > 12 ? " and more" : ""}`)];
+  const report = el("input"); report.type = "checkbox"; report.checked = true; what.push(el("label", "", "", report, " Add how it was built: time, cost, what went wrong and what is uncertain. Read it first, under Results"));
   if (o.left_out.length) what.push(el("p", "dim", `Left out: ${o.left_out.length} downloaded web page files, because other people wrote them.`));
   if (o.actions) what.push(el("p", "bad", "It contains GitHub Actions, which GitHub will run after you publish. Read them first."));
   let ask = () => ({}), fields = [el("p", "", `They go to github.com/${o.already?.repo}, which is ${o.already?.private ? "private" : "public"}.`)];
@@ -466,7 +489,7 @@ async function offer() {
   }
   const go = btn("primary", o.already ? "Push" : "Create and publish", async () => {
     go.disabled = true; note.textContent = ""; go.textContent = "Publishing";
-    if (await send({do: "publish", goal, ...ask()})) return close();
+    if (await send({do: "publish", goal, report: report.checked, ...ask()})) return close();
     note.textContent = $("error").textContent; $("error").textContent = ""; go.disabled = false; go.textContent = "Try again";
   });
   d.replaceChildren(title, ...what, ...fields, el("p", "dim small", "Agents wrote these files, so read them first."), note, row(go, btn("", "Cancel", close)));
