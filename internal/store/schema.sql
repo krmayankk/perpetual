@@ -72,6 +72,10 @@ CREATE TABLE IF NOT EXISTS lease (
   expires INTEGER NOT NULL            -- unix milliseconds
 );
 
+-- The most that may ever be spent with this data. Only the owner changes it.
+CREATE TABLE IF NOT EXISTS budget (only_row INTEGER PRIMARY KEY CHECK (only_row = 1), micros INTEGER NOT NULL CHECK (micros >= 0));
+INSERT OR IGNORE INTO budget VALUES (1, 0);
+
 -- One row per model call. The most it could cost is set aside before it is sent, and replaced by the
 -- real cost afterwards. If we crash in between, the larger number stays.
 CREATE TABLE IF NOT EXISTS spend (

@@ -83,6 +83,7 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 			Goal, Task    int64
 			Account, Name string // publish
 			Public        bool   // publish: only if it says so
+			Micros        int64  // budget: millionths of a dollar
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&c); err != nil || c.ID == "" {
 			reply(w, nil, fmt.Errorf("%w: a command needs an id", store.ErrInvalid))
@@ -105,6 +106,8 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 			}
 		case "publish":
 			err = github.Publish(context.WithoutCancel(r.Context()), c.Goal, c.Account, c.Name, !c.Public)
+		case "budget":
+			err = s.SetBudget(req, c.Micros)
 		case "release":
 			err = s.Release(req)
 		default:

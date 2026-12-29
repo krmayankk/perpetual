@@ -228,7 +228,7 @@
   <p>The real cost is known only after the answer. If we counted then, ten agents asking at once could all slip under the limit together. So the door first sets aside the most a request could cost, and puts back the rest afterwards.</p>
   <div class="wide"><table>
     <tr><th>If</th><th>Then</th></tr>
-    <tr><td>The request could go over your limit</td><td>It is not sent, and in the end you are asked</td></tr>
+    <tr><td>The request could go over your limit</td><td>It is not sent. The step stops, keeps its files, and you are asked for a new limit. Set one on the page and it carries on</td></tr>
     <tr><td>You press stop</td><td>That run cannot spend any more</td></tr>
     <tr><td>We crash before the answer arrives</td><td>The full amount stays counted</td></tr>
   </table></div>
@@ -271,6 +271,7 @@
     <tr><td>18</td><td>A chat, with a guide that answers questions about a goal</td></tr>
     <tr><td>19</td><td>Unfinished files are saved as they are made, and the next worker carries on from them</td></tr>
     <tr><td>20</td><td>Short questions with a recommended answer, and nothing is lost while an agent waits for you</td></tr>
+    <tr><td>21</td><td>Changing the budget on the page, while the harness runs</td></tr>
   </table></div>
   <p><b>Not built yet:</b> signed evidence and deploying. Unless you choose Claude Code, the agents follow a script. What they build is real, and so are the checks. <code>PLAN.md</code> has the full design.</p>
 </section>

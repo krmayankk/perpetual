@@ -58,6 +58,7 @@
   @keyframes pulse { 50% { background: color-mix(in srgb, var(--bad) 28%, var(--panel)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--bad) 22%, transparent); } }
   @media (prefers-reduced-motion: reduce) { #alert { animation: none; } }
   #needs { position: fixed; top: 62px; right: 18px; z-index: 5; width: min(560px, calc(100vw - 36px)); max-height: calc(100vh - 90px); overflow: auto; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px #0005; background: var(--panel); } #needs[hidden] { display: none; } .ask h2 { margin: 0 0 4px; font-size: 16px; } .ask p { margin: 4px 0; max-width: 75ch; } .ask .row { display: flex; gap: 8px; margin: 8px 0; } .ask .row button, .ask form button { width: auto; flex: none; } .ask summary { cursor: pointer; margin: 6px 0; } .ask form[hidden] { display: none; }
+  .raise { display: flex !important; align-items: center; gap: 8px; border: 0; padding: 4px 0; } .raise input { width: 110px; flex: none !important; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: inherit; font: inherit; } .raise button { width: auto; } #money:disabled { color: var(--dim); text-decoration: none; }
   .ask form { display: flex; gap: 8px; padding: 8px 0 0; border: 0; } .ask input { flex: 1; min-width: 0; font: inherit; color: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
   nav { display: flex; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--line); }
   nav button { border: 0; background: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 10px 9px; color: var(--dim); }
@@ -109,7 +110,7 @@
   }
 </style>
 
-<header><h1>perpetual</h1><span id="sum" class="dim small"></span><button id="alert" type="button" aria-expanded="false" aria-controls="needs" hidden></button><a href="/how">How it works</a><button id="kill" class="stop">Stop everything</button></header>
+<header><h1>perpetual</h1><span id="sum" class="dim small"></span><button id="money" class="link small" type="button" title="Change the budget"></button><button id="alert" type="button" aria-expanded="false" aria-controls="needs" hidden></button><a href="/how">How it works</a><button id="kill" class="stop">Stop everything</button></header>
 <aside>
   <div id="goals" aria-label="Goals"></div>
   <form id="form">
@@ -151,7 +152,7 @@ const whoSpan = who => { const s = el("span", "who", name(who)); s.style.setProp
 
 // --- What has happened. Everything on the page is worked out from this list of events. ---
 const events = [], byID = {}, goals = new Map, tasks = new Map, runs = new Map, roleOf = {};
-let team = [], spent = 0, halted = false, chosen = 0, tab = "chat", drawer = null, who = new Set, onlyTask = 0;
+let team = [], spent = 0, limit = 0, halted = false, chosen = 0, tab = "chat", drawer = null, who = new Set, onlyTask = 0;
 
 function apply(e) {
   events.push(e); byID[e.id] = e;
@@ -180,6 +181,7 @@ function apply(e) {
     case "kill": if (!e.goal) halted = true; break;
     case "publishing": case "published": goal.published = b; break;
     case "release": halted = false; break;
+    case "budget.set": limit = b.micros; break;
   }
 }
 const waitingFor = t => (t.after || []).filter(id => tasks.get(id)?.state !== "verified").map(id => tasks.get(id).title);
@@ -217,6 +219,7 @@ function words(e) {
     case "publishing": return `Publish to github.com/${b.repo}`;
     case "published": return `Published to github.com/${b.repo}, ${b.private ? "private" : "public"}`;
     case "release": return "Let new goals in again";
+    case "budget.set": return `You may use up to ${money(b.micros)} in all`;
     case "report.refused": return `Your "${b.was}" was refused: ${b.why}`;
   }
   return e.type;
@@ -564,6 +567,18 @@ addEventListener("keydown", e => { if (e.key !== "Escape") return; if (!$("needs
 
 // --- What needs the owner. Boxes stay put while they are open, so a redraw never eats what you are typing. ---
 const asks = new Map;
+// The one place where more money can be allowed: a person types an amount and presses the button.
+function raise(done) {
+  const amount = el("input"), form = el("form", "raise", "", "$", amount, el("button", "primary", "Set this budget")), note = el("p", "bad small");
+  Object.assign(amount, {type: "number", min: 1, step: 1, value: Math.max(Math.ceil(limit / 1e6), Math.ceil(spent / 1e6 + 25))}); amount.setAttribute("aria-label", "Budget in dollars, in all");
+  form.onsubmit = async e => {
+    e.preventDefault(); const micros = Math.round(amount.value * 1e6);
+    if (!(micros > spent)) { note.textContent = `${money(spent)} is used already, so it must be more than that.`; return; }
+    if (await send({do: "budget", micros})) done(); else { note.textContent = $("error").textContent; $("error").textContent = ""; }
+  };
+  return [el("p", "dim", `${money(spent)} is used so far. The budget is for everything ever run with this data, not for this step alone.`), form, note];
+}
+$("money").onclick = () => { const d = $("publish"), title = el("h2", "", "Budget"); title.id = "ptitle"; d.replaceChildren(title, ...raise(() => d.close()), btn("", "Cancel", () => d.close())); d.showModal(); d.querySelector("input").select(); };
 function question(t) {
   const q = t.ask, steps = [...tasks.values()].filter(x => x.goal === t.goal && x.kind === "work"), step = steps.indexOf(t) + 1;
   // Older questions have no headline, and all of their text in one piece.
@@ -572,13 +587,13 @@ function question(t) {
   input.placeholder = "Your answer"; input.setAttribute("aria-label", `Answer for ${t.title}`);
   form.append(input, el("button", q.recommend ? "" : "primary", "Send")); form.hidden = !!q.recommend;
   form.onsubmit = e => { e.preventDefault(); input.value.trim() ? say(input.value.trim()) : input.focus(); };
-  const box = el("div", "ask", "", el("h2", "", `${step ? `Step ${step} is paused` : t.kind === "ask" ? "Your question is waiting" : "Planning is paused"}: ${q.problem || "it needs your answer"}`));
+  const others = el("p", "dim small others"), box = el("div", "ask", "", el("h2", "", `${step ? `Step ${step} is paused` : t.kind === "ask" ? "Your question is waiting" : "Planning is paused"}: ${q.problem || "it needs your answer"}`), others);
   if (q.problem) box.append(el("p", "", q.why));
   box.append(el("p", "", q.need));
+  if (JSON.stringify(q).includes("the spending limit is reached")) { box.append(...raise(() => {})); return box; }
   if (q.recommend) box.append(el("p", "", "", el("b", "", "Recommended: "), q.recommend), el("div", "row", "", btn("primary", "Do that", () => say(q.recommend)), own));
   box.append(form);
   if (details) box.append(el("details", "", "", el("summary", "", "Details"), ...md(details)));
-  box.append(el("p", "dim small others"));
   return box;
 }
 function drawNeeds() {
@@ -594,11 +609,12 @@ function drawNeeds() {
 // --- Frame ---
 function spending() {
   const door = team.find(a => a.door)?.door;
-  return !door ? "all scripted, " + money(spent) : door.free ? `${money(spent)} of made-up money used` : `${money(spent)} of ${money(door.limit)} used${team.some(a => a.secret) ? " (at list prices, on your subscription)" : ""}`;
+  return !door ? "all scripted, " + money(spent) : door.free ? `${money(spent)} of made-up money used` : `${money(spent)} of ${money(limit)} used${team.some(a => a.secret) ? " (at list prices, on your subscription)" : ""}`;
 }
 function draw() {
   const busy = [...runs.values()].filter(r => r.state === "running").length, stuck = [...tasks.values()].filter(t => t.state === "blocked").length;
-  $("sum").textContent = `${busy} of ${team.length} agents working, ${team.some(a => a.sandbox) ? "each in its own sandbox" : "not sandboxed"}, ${spending()}`;
+  $("sum").textContent = `${busy} of ${team.length} agents working, ${team.some(a => a.sandbox) ? "each in its own sandbox" : "not sandboxed"}`;
+  $("money").textContent = spending(); $("money").classList.toggle("bad", limit > 0 && spent > .85 * limit); $("money").disabled = !team.some(a => a.door);
   if (!stuck) $("needs").hidden = true;
   $("alert").hidden = !stuck; $("alert").textContent = `${stuck} question${stuck === 1 ? "" : "s"} for you`; $("alert").setAttribute("aria-expanded", !$("needs").hidden);
   document.title = (stuck ? `(${stuck}) ` : "") + "perpetual";

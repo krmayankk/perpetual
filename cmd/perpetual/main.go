@@ -33,7 +33,8 @@ const usage = `Usage:
     --agents claude --budget 10     let your own Claude Code plan and build. It signs in with
                                     CLAUDE_CODE_OAUTH_TOKEN, your subscription, or with
                                     ANTHROPIC_API_KEY, which never enters the sandbox. The budget is
-                                    in dollars at list prices, for everything ever run with this data
+                                    in dollars at list prices, for everything ever run with this data.
+                                    You can change it on the page. Without it, the last one stays
     --workers 2                     how many build at the same time
     --provider fake                 with Claude Code: a made-up model that is free
   perpetual kill [goal number]      stop everything, or one goal, even if the harness is stuck
@@ -178,7 +179,10 @@ func serve(home string, args []string) error {
 	switch *agents {
 	case "scripted":
 	case "claude":
-		if like, about, err = realAgent(box, &door.Door{Store: s, Upstream: *provider, Model: *model, Limit: int64(*budget * 1e6)}); err != nil {
+		if like, about, err = realAgent(box, &door.Door{Store: s, Upstream: *provider, Model: *model}); err != nil {
+			return err
+		}
+		if err := setBudget(s, *budget); err != nil {
 			return err
 		}
 	default:
@@ -212,6 +216,21 @@ func serve(home string, args []string) error {
 	return c.Run(ctx)
 }
 
+// setBudget applies the budget of the command line, if there is one. Without it, the last one stays.
+func setBudget(s *store.Store, dollars float64) error {
+	now, err := s.Budget()
+	if err != nil {
+		return err
+	}
+	if dollars == 0 && now > 0 || int64(dollars*1e6) == now && now > 0 {
+		return nil
+	}
+	if dollars <= 0 {
+		return errors.New("say how much may be used, for example --budget 10")
+	}
+	return s.SetBudget(store.Request{Source: "start", ID: time.Now().Format(time.RFC3339Nano)}, int64(dollars*1e6))
+}
+
 // verifier runs as an ordinary process, because it is our own code and starts the sandboxes.
 func verifier(self, home string, sandboxed bool) controller.Agent {
 	a := controller.Agent{Name: "verifier", Role: "verifier", Command: []string{self, "check-agent"}, Checks: sandboxed}
@@ -233,9 +252,6 @@ func realAgent(box *sandbox.Sandbox, d *door.Door) (a controller.Agent, about st
 	}
 	if _, ok := door.Prices[d.Model]; !ok {
 		return a, "", fmt.Errorf("the price of %q is not known, so its spending cannot be limited", d.Model)
-	}
-	if d.Limit <= 0 {
-		return a, "", errors.New("say how much may be used, for example --budget 10")
 	}
 	path, err := exec.LookPath("claude")
 	if err == nil {
@@ -273,5 +289,5 @@ func realAgent(box *sandbox.Sandbox, d *door.Door) (a controller.Agent, about st
 	if d.Free {
 		return a, "the real Claude Code with a made-up model: free, and it always builds a small calculator", nil
 	}
-	return a, fmt.Sprintf("Claude Code with %s, on %s, for at most $%.2f in all at list prices", d.Model, how, float64(d.Limit)/1e6), nil
+	return a, fmt.Sprintf("Claude Code with %s, on %s", d.Model, how), nil
 }
