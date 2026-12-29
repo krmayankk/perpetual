@@ -1,7 +1,8 @@
 // Package project keeps what the agents build: one git repository per goal, under the harness's home.
 //
 // Agents never touch it. They get a copy, and hand back a patch, which is applied inside git's own
-// database. So their files are never laid out on this computer, and nothing in them is ever run here.
+// database. Nothing in their files is ever run here, and they are laid out on this computer only when
+// the owner wants a copy to try.
 package project
 
 import (
@@ -239,6 +240,29 @@ func (p *Projects) Pack(goal int64, commit, file string) error {
 	defer p.git(goal, nil, nil, "update-ref", "-d", ref)
 	_, err := p.git(goal, nil, nil, "bundle", "create", "-q", file, ref)
 	return err
+}
+
+// Checkout lays the project at commit out in dir, which must not exist. Either all of it is there or nothing.
+func (p *Projects) Checkout(goal int64, commit, dir string) error {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return err
+	}
+	making, err := os.MkdirTemp(filepath.Dir(dir), ".making-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(making)
+	pack, files := filepath.Join(making, fmt.Sprintf("play-%d-%s", goal, filepath.Base(making)[1:])), filepath.Join(making, "files")
+	if err := p.Pack(goal, commit, pack); err != nil {
+		return err
+	}
+	if err := os.Mkdir(files, 0o700); err != nil {
+		return err
+	}
+	if err := layOut(pack, files); err != nil {
+		return err
+	}
+	return os.Rename(files, dir)
 }
 
 // Publish points main at verified work, so that anyone can clone it.
