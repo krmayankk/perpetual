@@ -57,6 +57,10 @@
   .said p { margin: 0 0 8px; } .said p:last-child { margin: 0; } .said ul { margin: 4px 0 8px; padding-left: 20px; } .said code { font: 12.5px ui-monospace, monospace; background: var(--raise); padding: 1px 4px; border-radius: 4px; }
   .block { position: relative; } .block pre { padding-right: 74px; } .block button { position: absolute; top: 6px; right: 6px; padding: 2px 10px; font-size: 12px; }
   .news { text-align: center; } .try { display: flex; flex-wrap: wrap; gap: 8px; }
+  #term { grid-row: 3; display: flex; flex-direction: column; gap: 10px; padding: 14px 20px; min-height: 0; min-width: 0; } #term[hidden], #view[hidden] { display: none; }
+  #term .tools { align-items: center; } #term .tools > * { flex: none; } #folder { flex: 1 !important; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; } #whose { max-width: 40%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+  #tries { max-height: 92px; overflow-y: auto; } #tries button { font: 12.5px ui-monospace, monospace; padding: 4px 10px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #termnote { margin: 0; } #termnote:empty { display: none; }
+  #screen { flex: 1; min-height: 160px; overflow: hidden; background: #11161c; border-radius: 9px; padding: 10px 4px 10px 12px; }
   main { display: grid; grid-template: auto auto 1fr auto / 1fr; min-width: 0; min-height: 0; }
   #demo { margin: 0; padding: 8px 20px; border-bottom: 1px solid var(--line); } #demo[hidden] { display: none; }
   .link[aria-current] { font-weight: 700; text-decoration: underline; } .filters .link { display: inline-block; }
@@ -128,6 +132,11 @@
   <div><div id="error" class="bad small" role="alert"></div><div id="title" hidden><h2></h2><span class="small"></span><button type="button" id="stopgoal">Stop this goal</button><details class="small"><summary class="dim">What you asked for</summary><p></p></details></div><div id="banner" role="status"></div><p id="demo" hidden><b>Demo team.</b> It follows a script and builds the same small calculator whatever you ask for. The files, checks and handovers are real.</p></div>
   <nav role="tablist"></nav>
   <div id="view"></div>
+  <div id="term" hidden>
+    <div class="row tools"><select id="whose" aria-label="Whose files"></select><span id="folder" class="small dim"></span><button type="button" id="fresh" title="Throws away what you changed in this copy">Start over with a fresh copy</button></div>
+    <div id="tries" class="try"></div><p id="termnote" class="small" role="status"></p>
+    <div id="screen"></div>
+  </div>
   <form id="say" hidden>
     <textarea id="question" aria-label="Your message" placeholder="Ask anything about this goal, or tell the team something"></textarea>
     <div class="row"><span id="sayerror" class="bad small" role="alert"></span><button type="button" id="note" title="Reaches every agent that starts from now on. Nobody replies.">Tell the team</button><button class="primary">Ask</button></div>
@@ -181,14 +190,14 @@ function apply(e) {
       runs.set(e.run, {id: e.run, agent: e.to, task: e.task, goal: e.goal, state: "running", at: e.at, brief: b.brief, says: ""});
       task.state = b.brief.role === "verifier" ? "verifying" : "leased"; break;
     case "progress": run.says = b.text; break;
-    case "saved": run.saved = b; run.savedAt = e.at; break;
+    case "saved": task.files = true; run.saved = b; run.savedAt = e.at; break;
     case "plan": if (goal && b.about?.name) goal.name = b.about.name; task.state = "verified"; break;
     case "model.called": if (goal) goal.cost = (goal.cost || 0) + b.micros; run.cost = (run.cost || 0) + b.micros; spent += b.micros; break;
     case "run.ended": run.state = b.state; run.why = b.why; break;
     case "reply": case "task.verified": task.state = "verified"; break;
     case "task.stopped": task.state = "abandoned"; break;
     case "pages.saved": task.state = "ready"; break;
-    case "handoff": task.state = "submitted"; break;
+    case "handoff": task.files = true; task.state = "submitted"; break;
     case "answer": task.strikes = 0; task.state = b.state; break;
     case "task.returned": case "task.blocked": task.ask = b; task.state = b.state; task.strikes = b.strikes ?? task.strikes; task.why = b.why; break;
     case "kill": if (!e.goal) halted = true; break;
@@ -241,7 +250,7 @@ const tone = e => e.type === "verdict" ? (e.body.pass ? "good" : "bad") : /block
 
 // --- Views ---
 const TABS = {
-  chat: ["Chat", drawChat], team: ["Team", drawTeam], plan: ["Plan", drawPlan], conversation: ["Conversation", drawConversation], files: ["Files", drawFiles], results: ["Results", drawResults], record: ["Record", drawRecord], state: ["State", drawState],
+  chat: ["Chat", drawChat], team: ["Team", drawTeam], plan: ["Plan", drawPlan], conversation: ["Conversation", drawConversation], files: ["Files", drawFiles], terminal: ["Terminal", () => {}], results: ["Results", drawResults], record: ["Record", drawRecord], state: ["State", drawState],
 };
 for (const [key, [label]] of Object.entries(TABS)) {
   const b = btn("", label, () => { tab = key; remember(); draw(); }); b.role = "tab"; b.dataset.tab = key; document.querySelector("nav").append(b);
@@ -640,6 +649,70 @@ function drawNeeds() {
   }
 }
 
+// --- Terminal: the owner's own shell, in a copy of the files. It is kept while the rest is drawn again. ---
+const drawTerminal = (() => {
+let term = null, fit = null, line = null, open = "", typing = Promise.resolve(), waiting = "";
+const place = () => ({goal: chosen, task: +$("whose").value || 0});
+async function tell(cmd) {
+  try {
+    const r = await fetch("/terminal", {method: "POST", headers: {"X-Perpetual": "1"}, body: JSON.stringify(cmd)}), o = await r.json();
+    return r.ok ? o : {problem: o.error};
+  } catch { return {problem: "The harness didn't answer"}; }
+}
+// Keys are sent one after the other, so that they arrive in order. Those pressed meanwhile go together.
+function type(text) {
+  waiting += text; const at = open, to = place();
+  typing = typing.then(async () => { if (!waiting || at !== open) return; const all = waiting; waiting = ""; const o = await tell({...to, do: "type", text: all}); if (o.problem) $("termnote").textContent = o.problem; });
+}
+const library = () => new Promise((yes, no) => {
+  if (window.Terminal) return yes();
+  const css = el("link"), js = el("script"); css.rel = "stylesheet"; css.href = "/xterm.css"; js.src = "/xterm.js"; js.onload = yes; js.onerror = no; document.head.append(css, js);
+});
+function drawTerminal() {
+  const on = tab === "terminal", came = on && $("term").hidden; $("term").hidden = !on; $("view").hidden = on;
+  if (!on || !chosen) return;
+  const mine = [...tasks.values()].filter(t => t.goal === chosen && t.kind === "work"), select = $("whose");
+  const options = [["0", "The project, as far as it has passed its checks"], ...mine.map((t, i) => [t, i]).filter(([t]) => t.files && t.state !== "verified").map(([t, i]) => [String(t.id), `Step ${i + 1}, not checked yet: ${t.title}`])];
+  if (select.dataset.for !== chosen + JSON.stringify(options)) {
+    const was = select.dataset.goal === String(chosen) ? select.value : ""; select.dataset.for = chosen + JSON.stringify(options); select.dataset.goal = chosen;
+    select.replaceChildren(...options.map(([v, text]) => new Option(text, v)));
+    select.value = options.some(([v]) => v === was) ? was : mine.some(t => t.state === "verified") || options.length < 2 ? "0" : options[1][0];
+  }
+  if (open !== `${chosen}/${select.value}`) connect("open"); else if (came) term?.focus();
+}
+async function connect(how) {
+  const key = open = `${chosen}/${$("whose").value}`, to = place(); line?.close(); line = null; waiting = "";
+  $("termnote").textContent = "Opening"; $("termnote").className = "small dim"; $("folder").textContent = ""; $("tries").replaceChildren();
+  try { await library(); } catch { $("termnote").textContent = "The terminal could not be loaded"; return; }
+  if (!term) {
+    term = new Terminal({fontFamily: "ui-monospace, 'DejaVu Sans Mono', monospace", fontSize: 13, cursorBlink: true, scrollback: 10000, theme: {background: "#11161c", foreground: "#e4eaf0"}, linkHandler: {activate() {}}});
+    fit = new FitAddon.FitAddon; term.loadAddon(fit); term.open($("screen")); term.onData(type);
+    term.onResize(({cols, rows}) => { if (line) tell({...place(), do: "size", cols, rows}); });
+    new ResizeObserver(() => { if (!$("term").hidden) fit.fit(); }).observe($("screen"));
+  }
+  term.reset(); fit.fit();
+  const o = await tell({...to, do: how, cols: term.cols, rows: term.rows}); if (key !== open) return;
+  if (o.problem) { $("termnote").textContent = o.problem; $("termnote").className = "small bad"; return; }
+  $("folder").textContent = o.dir; $("folder").title = "Your own copy, an ordinary folder on this computer. The work of the agents is not touched.";
+  $("termnote").textContent = o.old ? "The project has newer files than your copy. Start over to get them." : "";
+  line = new EventSource(`/terminal?goal=${to.goal}&task=${to.task}`);
+  line.onmessage = m => term.write(Uint8Array.from(atob(m.data), c => c.charCodeAt(0)));
+  line.addEventListener("ended", () => { line.close(); line = null; $("termnote").className = "small"; $("termnote").replaceChildren("This terminal has ended. ", btn("", "Open it again", () => connect("open"))); });
+  term.focus(); tries(key, to);
+}
+// Commands from the project's own README, to run with one click. If some lines start with $, the others are output.
+async function tries(key, to) {
+  let text = ""; try { const f = await (await fetch("/files?goal=" + to.goal)).json(); if (f.files?.includes("README.md")) text = await (await fetch(`/file?goal=${to.goal}&commit=${f.commit}&path=README.md`)).text(); } catch {}
+  if (key !== open) return;
+  const all = [...text.matchAll(/^```(?:sh|bash|shell|console)\n([\s\S]*?)^```/gm)].flatMap(m => { const lines = m[1].replace(/\\\n\s*/g, "").split("\n"), marked = lines.filter(l => /^\$ /.test(l)); return marked.length ? marked : lines; }).map(l => l.replace(/^\$ /, "").trim()).filter(l => l && !/^(#|git clone|cd )/.test(l));
+  $("tries").replaceChildren(...[...new Set(all)].slice(0, 16).map(c => { const b = btn("", c, () => { type(c + "\r"); term.focus(); }); b.title = "Run: " + c; return b; }));
+  if ($("tries").firstChild) $("tries").prepend(el("span", "small dim", "Try:"));
+}
+$("whose").onchange = () => connect("open");
+$("fresh").onclick = () => connect("fresh");
+return drawTerminal;
+})();
+
 // --- Frame ---
 // A goal is called what the planner named it, and until then by how the request begins.
 const called = g => g.name || g.text.split(/[\n.!?]/).find(l => l.trim())?.trim() || "Goal " + g.id;
@@ -682,7 +755,7 @@ function draw() {
   view.replaceChildren(); TABS[tab][1](view);
   view.scrollTop = stick ? view.scrollHeight : top;
   if (focus >= 0 && focus !== null) view.querySelectorAll("button, input, select, tr")[focus]?.focus({preventScroll: true});
-  drawDrawer(); drawNeeds();
+  drawDrawer(); drawNeeds(); drawTerminal();
 }
 const fromHash = () => {
   const [view, kind, id] = location.hash.slice(1).split("/"); tab = Object.hasOwn(TABS, view) ? view : "chat";

@@ -108,7 +108,7 @@ func run(args []string) error {
 			return err
 		}
 		defer s.Close()
-		if err := errors.Join(s.Kill(req, goal), controller.EndCancelled(s)); err != nil {
+		if err := errors.Join(s.Kill(req, goal), controller.EndCancelled(s), sandbox.EndShells(s.Home, goal)); err != nil {
 			return err
 		}
 		if goal != 0 {
@@ -201,6 +201,10 @@ func serve(home string, args []string) error {
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
 	if err != nil {
 		return err
+	}
+	if box != nil { // those of a harness that crashed, and later our own
+		sandbox.EndShells(s.Home, 0)
+		defer sandbox.EndShells(s.Home, 0)
 	}
 	projects := project.Open(s.Home)
 	*port = listener.Addr().(*net.TCPAddr).Port

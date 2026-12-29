@@ -900,6 +900,16 @@ func (s *Store) Heads() (map[int64]string, error) {
 	return out, rows.Err()
 }
 
+// Commit returns what a goal has verified so far, or with a task, the latest files of that task.
+func (s *Store) Commit(goal, task int64) (commit string, err error) {
+	err = s.db.QueryRow(`SELECT CASE WHEN ? = 0 THEN head ELSE (SELECT work FROM task WHERE id = ? AND goal = goal.id) END FROM goal WHERE id = ?`,
+		task, task, goal).Scan(&commit)
+	if err != nil {
+		return "", fmt.Errorf("%w: there is no such goal or task", ErrGone)
+	}
+	return commit, nil
+}
+
 // strike sends a task back after a failure, or to a person after too many.
 func (t *tx) strike(goal, task int64, back, cause, why string) {
 	var strikes int64

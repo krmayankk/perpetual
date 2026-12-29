@@ -38,14 +38,18 @@ func Unpack(dir string) (*Copy, error) {
 	if os.Getenv("PATH") == "" {
 		os.Setenv("PATH", "/usr/local/bin:/usr/bin:/bin")
 	}
+	return c, layOut(c.pack, dir)
+}
+
+func layOut(pack, dir string) error {
 	_, err := run(dir, "init", "-q", "-b", "main", ".")
 	if err == nil {
-		_, err = run(dir, "fetch", "-q", c.pack, "refs/packs/*:refs/packs/*")
+		_, err = run(dir, "fetch", "-q", pack, "refs/packs/*:refs/packs/*")
 	}
 	if err == nil {
 		_, err = run(dir, "reset", "-q", "--hard", "FETCH_HEAD")
 	}
-	return c, err
+	return err
 }
 
 // Patch returns everything that changed since Unpack. It compares with the original pack, so it is

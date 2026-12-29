@@ -85,6 +85,46 @@ func (s *Sandbox) Command(run int64, env, agent []string, show map[string]string
 	return append(append(args, s.image, Binary, "inside"), agent...)
 }
 
+// Shell returns the command for a terminal of the owner's, in the folder dir. It needs a terminal around
+// it. Unlike an agent it can reach the internet. It cannot write to the folder's own git data, because
+// git would later run programs that are named in there, outside of the sandbox.
+func (s *Sandbox) Shell(name string, goal int64, dir string) []string {
+	return []string{"docker", "run", "-it", "--rm", "--init", "--pull", "never", "--log-driver", "none", "--name", shellName(s.home, name),
+		"--label", "perpetual.shell=" + Label(s.home), "--label", fmt.Sprint("perpetual.goal=", goal),
+		"--hostname", "sandbox", "--detach-keys", "ctrl-@,ctrl-@,ctrl-@",
+		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--pids-limit", "512", "--memory", "4g", "--memory-swap", "4g", "--cpus", "4", "--ulimit", "core=0", "--shm-size", "512m",
+		"--read-only", "--tmpfs", "/tmp:exec,size=2g,mode=1777", "-w", "/work",
+		"-e", "HOME=/tmp", "-e", "TERM=xterm-256color", "-e", "COLORTERM=truecolor", "-e", "LANG=C.UTF-8", "-e", `PS1=\[\e[1;36m\]\W\[\e[0m\] $ `,
+		"--mount", "type=bind,src=" + dir + ",dst=/work", "--mount", "type=bind,readonly,src=" + dir + "/.git,dst=/work/.git",
+		s.image, "bash", "--noprofile", "--norc"}
+}
+
+func shellName(home, name string) string { return "perpetual-shell-" + Label(home) + "-" + name }
+
+// EndShell ends one terminal.
+func (s *Sandbox) EndShell(name string) {
+	exec.Command("docker", "rm", "-f", shellName(s.home, name)).Run()
+}
+
+// EndShells ends the terminals of a goal, or with 0 all of them. Without Docker there are none.
+func EndShells(home string, goal int64) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	args := []string{"ps", "-aq", "--filter", "label=perpetual.shell=" + Label(home)}
+	if goal != 0 {
+		args = append(args, "--filter", fmt.Sprint("label=perpetual.goal=", goal))
+	}
+	out, err := exec.CommandContext(ctx, "docker", args...).Output()
+	if ids := strings.Fields(string(out)); err == nil && len(ids) > 0 {
+		exec.CommandContext(ctx, "docker", append([]string{"rm", "-f"}, ids...)...).Run()
+	}
+	if ctx.Err() != nil {
+		return errors.New("Docker is not answering, so a terminal may still be open")
+	}
+	return nil
+}
+
 // Inside is the first process of the container. It passes input on to the agent and ends when the
 // agent does. It also ends when the harness goes away, which closes the input, and the kernel then
 // ends everything else in the container.

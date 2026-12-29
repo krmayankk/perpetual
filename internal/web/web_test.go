@@ -133,7 +133,7 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 	})
 	server.Start()
 	t.Cleanup(server.Close) // after the parallel subtests, unlike defer
-	for _, tab := range []string{"record", "conversation", "team", "state", "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier", "files", "plan", "chat"} {
+	for _, tab := range []string{"record", "conversation", "team", "state", "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier", "files", "plan", "chat", "terminal"} {
 		t.Run(tab, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -189,5 +189,37 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A terminal is the most powerful thing on the page, so nobody else may open one or read it.
+func TestOtherWebsitesCannotUseTheTerminal(t *testing.T) {
+	h := Handler(history(t), nil, 8421)
+	try := func(method, host string, header map[string]string) (int, string) {
+		r := httptest.NewRequest(method, "http://"+host+"/terminal?goal=1", strings.NewReader(`{"goal":1,"do":"open","cols":80,"rows":24}`))
+		for k, v := range header {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Header().Get("Access-Control-Allow-Origin") != "" || w.Header().Get("Access-Control-Allow-Headers") != "" {
+			t.Error("another website is allowed to read the answer")
+		}
+		return w.Code, w.Body.String()
+	}
+	ours := map[string]string{"X-Perpetual": "1"}
+	if code, _ := try("POST", "127.0.0.1:8421", map[string]string{"Origin": "https://evil.example", "Content-Type": "text/plain"}); code != 403 {
+		t.Errorf("a form of another website got %d", code)
+	}
+	if code, _ := try("OPTIONS", "127.0.0.1:8421", map[string]string{"Origin": "https://evil.example", "Access-Control-Request-Headers": "x-perpetual"}); code != 403 {
+		t.Errorf("asking first got %d", code)
+	}
+	for _, method := range []string{"GET", "POST"} { // a name of theirs that points to this computer
+		if code, _ := try(method, "evil.example:8421", ours); code != 403 {
+			t.Errorf("%s through another name got %d", method, code)
+		}
+	}
+	if code, body := try("POST", "127.0.0.1:8421", ours); code != 400 || !strings.Contains(body, "sandbox") {
+		t.Errorf("without a sandbox: %d %s", code, body)
 	}
 }
