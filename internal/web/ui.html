@@ -682,11 +682,20 @@ function drawTerminal() {
 }
 async function connect(how) {
   const key = open = `${chosen}/${$("whose").value}`, to = place(); line?.close(); line = null; waiting = "";
+  let ready; typing = new Promise(r => ready = r); // keys wait until the shell has written its prompt
   $("termnote").textContent = "Opening"; $("termnote").className = "small dim"; $("folder").textContent = ""; $("tries").replaceChildren();
   try { await library(); } catch { $("termnote").textContent = "The terminal could not be loaded"; return; }
   if (!term) {
     term = new Terminal({fontFamily: "ui-monospace, 'DejaVu Sans Mono', monospace", fontSize: 13, cursorBlink: true, scrollback: 10000, theme: {background: "#11161c", foreground: "#e4eaf0"}, linkHandler: {activate() {}}});
     fit = new FitAddon.FitAddon; term.loadAddon(fit); term.open($("screen")); term.onData(type);
+    // Left to itself it sends Ctrl+V to the shell. Ctrl+C still stops a program, unless text is selected.
+    term.attachCustomKeyEventHandler(e => {
+      const key = e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase();
+      if (key === "v") return false;    // the browser pastes
+      if (key !== "c" || !e.shiftKey && !term.hasSelection()) return true;
+      if (e.type === "keydown") { e.preventDefault(); if (term.hasSelection()) navigator.clipboard.writeText(term.getSelection()).then(() => term.clearSelection(), () => { $("termnote").textContent = "The browser did not allow copying"; }); }
+      return false;
+    });
     term.onResize(({cols, rows}) => { if (line) tell({...place(), do: "size", cols, rows}); });
     new ResizeObserver(() => { if (!$("term").hidden) fit.fit(); }).observe($("screen"));
   }
@@ -696,7 +705,7 @@ async function connect(how) {
   $("folder").textContent = o.dir; $("folder").title = "Your own copy, an ordinary folder on this computer. The work of the agents is not touched.";
   $("termnote").textContent = o.old ? "The project has newer files than your copy. Start over to get them." : "";
   line = new EventSource(`/terminal?goal=${to.goal}&task=${to.task}`);
-  line.onmessage = m => term.write(Uint8Array.from(atob(m.data), c => c.charCodeAt(0)));
+  line.onmessage = m => { term.write(Uint8Array.from(atob(m.data), c => c.charCodeAt(0))); ready(); };
   line.addEventListener("ended", () => { line.close(); line = null; $("termnote").className = "small"; $("termnote").replaceChildren("This terminal has ended. ", btn("", "Open it again", () => connect("open"))); });
   term.focus(); tries(key, to);
 }
