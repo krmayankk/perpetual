@@ -4,8 +4,14 @@ An always-on harness for software engineering agents. Give it goals and the chec
 builds, verifies and keeps going until each goal is proven, stopped or needs your answer.
 
 **Status: early.** The Go core hands tasks between a planner, two workers and a verifier, and shows all of it on a
-live page. The demo team follows a script. What it builds is real, and so are the checks. Claude Code can
-plan and build instead, but has only been tested with a made-up model so far. The handoffs, leases, rejections and kills are real.
+live page. The demo team follows a script. What it builds is real, and so are the checks. With Claude Code as the
+team it has finished two real goals so far. This is the larger one, the Python library Beautiful Soup rewritten in Go:
+
+[![Five rows of boxes joined by arrows, from "Goal set" to "Achieved"](docs/images/soup-run.png)](docs/images/soup-run.png)
+
+The Team view of that run, folded into five rows: 10 steps in 6 and a half hours, about 3 of them with an agent at work,
+for $46.71 at list prices. Red arrows are what went wrong: an agent that was lost, a check that took too long, a budget
+that ran out, and the three times it stopped to ask a person.
 
 - How it works, in pictures you can step through: "How it works" on the live page, or open
   [`docs/architecture/index.html`](docs/architecture/index.html) in a browser
