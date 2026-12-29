@@ -70,6 +70,20 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 	}))
 	mux.HandleFunc("GET /diff", text(func(goal int64, commit string, _ *http.Request) ([]byte, error) { return projects.Diff(goal, commit) }))
 	github := &publish.GitHub{Store: s, Projects: projects}
+	mux.HandleFunc("GET /report", text(func(goal int64, _ string, _ *http.Request) ([]byte, error) {
+		heads, err := s.Heads()
+		if err != nil {
+			return nil, err
+		}
+		var files []string
+		if heads[goal] != "" {
+			if files, err = projects.Files(goal, heads[goal]); err != nil {
+				return nil, err
+			}
+		}
+		report, err := publish.Report(s, goal, files)
+		return []byte(report), err
+	}))
 	mux.HandleFunc("GET /publish", func(w http.ResponseWriter, r *http.Request) {
 		goal, _ := strconv.ParseInt(r.FormValue("goal"), 10, 64)
 		offer, err := github.Look(r.Context(), goal)
@@ -83,6 +97,7 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 			Goal, Task    int64
 			Account, Name string // publish
 			Public        bool   // publish: only if it says so
+			Report        bool   // publish: with how it was built
 			Micros        int64  // budget: millionths of a dollar
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&c); err != nil || c.ID == "" {
@@ -105,7 +120,7 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 				err = controller.EndCancelled(s)
 			}
 		case "publish":
-			err = github.Publish(context.WithoutCancel(r.Context()), c.Goal, c.Account, c.Name, !c.Public)
+			err = github.Publish(context.WithoutCancel(r.Context()), c.Goal, c.Account, c.Name, !c.Public, c.Report)
 		case "budget":
 			err = s.SetBudget(req, c.Micros)
 		case "release":

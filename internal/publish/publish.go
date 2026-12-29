@@ -131,8 +131,8 @@ func (g *GitHub) Look(ctx context.Context, goal int64) (*Offer, error) {
 }
 
 // Publish creates the repository the first time, and pushes what has passed its checks. It never
-// overwrites: GitHub refuses a push that would drop anything.
-func (g *GitHub) Publish(ctx context.Context, goal int64, who, name string, private bool) error {
+// overwrites: GitHub refuses a push that would drop anything. report adds how it was built.
+func (g *GitHub) Publish(ctx context.Context, goal int64, who, name string, private, report bool) error {
 	if !g.mu.TryLock() {
 		return fmt.Errorf("%w: something is being published already", store.ErrInvalid)
 	}
@@ -180,9 +180,15 @@ func (g *GitHub) Publish(ctx context.Context, goal int64, who, name string, priv
 	if found, err := g.Projects.Search(goal, head, secrets, ":(exclude)"+fetch.Folder); err != nil || len(found) > 0 { // it may have moved since we looked
 		return errors.Join(err, fmt.Errorf("%w: something looks like a password or key", store.ErrInvalid))
 	}
+	from := head
+	if report {
+		if from, err = g.withReport(goal, head); err != nil {
+			return err
+		}
+	}
 	// One new commit each time, holding the files and no history: earlier versions have not been looked
 	// at, and web pages that were saved for research are not ours to publish.
-	pushed, err := g.Projects.Snapshot(goal, head, before, fetch.Folder, "Publish verified work", who, mail)
+	pushed, err := g.Projects.Snapshot(goal, from, before, fetch.Folder, "Publish verified work", who, mail)
 	if err != nil {
 		return err
 	}
@@ -197,6 +203,29 @@ func (g *GitHub) Publish(ctx context.Context, goal int64, who, name string, priv
 		return err
 	}
 	return g.Store.Published(goal, store.Publication{Repo: repo, Private: private, Head: head, Pushed: pushed}, true)
+}
+
+// withReport returns head with the report added, and a line in the README that points to it.
+func (g *GitHub) withReport(goal int64, head string) (string, error) {
+	files, err := g.Projects.Files(goal, head)
+	if err != nil {
+		return "", err
+	}
+	text, err := Report(g.Store, goal, files)
+	if err != nil {
+		return "", err
+	}
+	add := map[string][]byte{ReportFile: []byte(text)}
+	if slices.Contains(files, "README.md") {
+		readme, err := g.Projects.File(goal, head, "README.md")
+		if err != nil {
+			return "", err
+		}
+		if !bytes.Contains(readme, []byte(ReportFile)) {
+			add["README.md"] = append(bytes.TrimRight(readme, "\n"), "\n\n## How it was built\n\nBy AI agents, in checked steps. ["+ReportFile+"]("+ReportFile+") has the time, the cost, what went wrong and what is uncertain.\n"...)
+		}
+	}
+	return g.Projects.Add(goal, head, add, "Add the report")
 }
 
 // create makes the repository. One that exists is used only if it is empty and as private as asked

@@ -23,12 +23,16 @@ and whether anything needs them. They never need a terminal or the raw record to
 | 12 | A page left open during an upgrade stays old and does not say so | It reloads itself, or says that it is out of date |
 | 14 | A check that contradicts the plan stops the work and lands on you | The planner corrects its own mistake, and tells you |
 | 13 | When the budget is used up, a step stops. It carries on from its files, but the agent has to read its way in again | The agent waits, with everything it knows, until there is more |
+| 15 | You cannot open a worker's folder, or the finished project, and run things in it from the page | A terminal in a copy of the folder, inside the same sandbox, so the work itself stays safe |
+| 16 | Once a goal is finished you cannot ask for a change to it | Say what you want in the chat, and it becomes a new checked step |
+| 17 | A check that is slow the first time can fail good work after 2 minutes | More time for heavy checks, or keep what was compiled between them |
 
 ## Fixed
 
 | What happened | Fixed by |
 | --- | --- |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |
+| A finished project did not say what it cost, how long it took or what went wrong | #22 |
 | Raising the budget needed a restart | #21 |
 | A question covered half the page, whatever you were looking at | #20 |
 | A used-up budget looked like a step that had failed three times | #20 |

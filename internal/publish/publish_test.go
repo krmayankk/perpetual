@@ -97,10 +97,10 @@ func TestPublishAndPushLater(t *testing.T) {
 	if _, err := os.Stat(repo); err == nil {
 		t.Fatal("looking made a repository")
 	}
-	must(t, g.Publish(ctx, 1, "ann", "thing", true))
-	must(t, g.Publish(ctx, 1, "ann", "thing", true)) // nothing new
+	must(t, g.Publish(ctx, 1, "ann", "thing", true, false))
+	must(t, g.Publish(ctx, 1, "ann", "thing", true, false)) // nothing new
 	add(map[string][]byte{"b.txt": []byte("two")})
-	must(t, g.Publish(ctx, 1, "bob", "ignored", false)) // where and how was settled
+	must(t, g.Publish(ctx, 1, "bob", "ignored", false, false)) // where and how was settled
 	if got := git(t, "--git-dir", repo, "ls-tree", "-r", "--name-only", "main"); got != "a.txt\nb.txt" {
 		t.Errorf("published %q", got)
 	}
@@ -127,7 +127,7 @@ func TestNothingIsPublishedByMistake(t *testing.T) {
 	for name, body := range map[string]string{"key": "sk-ant-" + "oat01-abcdefghijklmnopqrstuvwxyz", "token": "x\x00ghp_" + strings.Repeat("a", 36), "private key": "-----BEGIN OPENSSH " + "PRIVATE KEY-----"} {
 		t.Run(name, func(t *testing.T) {
 			g, hub, _ := setup(t, map[string][]byte{"a.txt": []byte(body)})
-			if err := g.Publish(ctx, 1, "ann", "x", true); err == nil || !strings.Contains(err.Error(), "a.txt") {
+			if err := g.Publish(ctx, 1, "ann", "x", true, false); err == nil || !strings.Contains(err.Error(), "a.txt") {
 				t.Errorf("%v", err)
 			}
 			if _, err := os.Stat(filepath.Join(hub, "ann/x.git")); err == nil {
@@ -137,7 +137,7 @@ func TestNothingIsPublishedByMistake(t *testing.T) {
 	}
 	g, hub, _ := setup(t, map[string][]byte{"a.txt": []byte("x")})
 	for _, c := range [][2]string{{"ann", ""}, {"ann", ".."}, {"ann", "a/b"}, {"ann", "a b"}, {"eve", "x"}, {"ann", "x.git"}} {
-		if err := g.Publish(ctx, 1, c[0], c[1], true); err == nil {
+		if err := g.Publish(ctx, 1, c[0], c[1], true, false); err == nil {
 			t.Errorf("%v was accepted", c)
 		}
 	}
@@ -150,7 +150,7 @@ func TestNothingIsPublishedByMistake(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(hub, "ann/open.kind"), []byte("--public"), 0o600))
 	was := git(t, "--git-dir", other, "rev-parse", "main")
 	for _, name := range []string{"taken", "open"} {
-		if err := g.Publish(ctx, 1, "ann", name, true); err == nil || !strings.Contains(err.Error(), "exists already") {
+		if err := g.Publish(ctx, 1, "ann", name, true, false); err == nil || !strings.Contains(err.Error(), "exists already") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -165,7 +165,7 @@ func TestPublishingAgainAfterACrash(t *testing.T) {
 	g, hub, _ := setup(t, map[string][]byte{"a.txt": []byte("x")})
 	at := g.URL
 	g.URL = "/nowhere" // created and recorded, and then the push fails
-	if err := g.Publish(ctx, 1, "ann", "x", true); err == nil {
+	if err := g.Publish(ctx, 1, "ann", "x", true, false); err == nil {
 		t.Fatal("it pushed to nowhere")
 	}
 	p, err := g.Store.Publication(1)
@@ -176,7 +176,7 @@ func TestPublishingAgainAfterACrash(t *testing.T) {
 	// It did arrive, but we crashed before we could record it.
 	must(t, g.Projects.Push(ctx, 1, p.Pushed, filepath.Join(at, "ann/x.git"), "t"))
 	g.URL = at
-	must(t, g.Publish(ctx, 1, "", "", false))
+	must(t, g.Publish(ctx, 1, "", "", false, false))
 	if n := git(t, "--git-dir", filepath.Join(hub, "ann/x.git"), "rev-list", "--count", "main"); n != "1" {
 		t.Errorf("%s commits", n)
 	}
@@ -188,5 +188,49 @@ func TestPublishingAgainAfterACrash(t *testing.T) {
 	must(t, err)
 	if err := g.Projects.Push(ctx, 1, head, repo, "t"); err == nil || git(t, "--git-dir", repo, "rev-parse", "main") != theirs {
 		t.Error("their change is gone")
+	}
+}
+
+func TestTheReportIsPublishedWithTheProject(t *testing.T) {
+	ctx := context.Background()
+	g, hub, _ := setup(t, map[string][]byte{"README.md": []byte("# Thing\n"), "COMPARISON.md": []byte("x")})
+	must(t, g.Publish(ctx, 1, "ann", "thing", true, true))
+	must(t, g.Publish(ctx, 1, "ann", "thing", true, true)) // the same record gives the same report, so there is nothing new
+	repo := filepath.Join(hub, "ann/thing.git")
+	if n := git(t, "--git-dir", repo, "rev-list", "--count", "main"); n != "1" {
+		t.Errorf("%s commits", n)
+	}
+	report := git(t, "--git-dir", repo, "show", "main:"+ReportFile)
+	for _, want := range []string{"| Steps that passed their checks | 1 of 2 |", "[COMPARISON.md](COMPARISON.md)", "- Step 1: c"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("%q is missing in:\n%s", want, report)
+		}
+	}
+	if readme := git(t, "--git-dir", repo, "show", "main:README.md"); !strings.HasPrefix(readme, "# Thing") || !strings.Contains(readme, ReportFile) {
+		t.Error(readme)
+	}
+}
+
+func TestTheReportCountsAndDoesNotTellWhatTheOwnerWrote(t *testing.T) {
+	g, _, _ := setup(t, map[string][]byte{"a": []byte("a")})
+	run, err := g.Store.Next("worker", "worker", time.Minute)
+	must(t, err)
+	_, err = g.Store.Accept(run.Run, run.Fence, store.Report{Type: "stuck", Problem: "A <b>headline</b>", Text: "why", Need: "what"})
+	must(t, err)
+	must(t, g.Store.Answer(store.Request{Source: "t", ID: "secret"}, run.Task, "my private words"))
+	must(t, g.Store.Ask(store.Request{Source: "t", ID: "q"}, 1, "my private question"))
+	text, err := Report(g.Store, 1, nil)
+	must(t, err)
+	if strings.Contains(text, "private") {
+		t.Error("it tells what the owner wrote")
+	}
+	for _, want := range []string{"- Step 2 stopped to ask the owner: A &lt;b>headline", "| Times a person had to answer | 1 |"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is missing in:\n%s", want, text)
+		}
+	}
+	at := func(s int) time.Time { return time.Unix(int64(s), 0) }
+	if d := busy([][2]time.Time{{at(10), at(20)}, {at(0), at(5)}, {at(12), at(15)}, {at(18), at(30)}}); d != 25*time.Second {
+		t.Errorf("busy for %s", d)
 	}
 }

@@ -32,6 +32,7 @@ Its first try at negative numbers crashes, so you can see the verifier send it b
 | Team | A lane for you and each agent, with an arrow for every handover. Point at a task to follow it |
 | Conversation | Who said what to whom, in plain words |
 | Plan | What is being built, how it helps you, and how far it is |
+| Results | How it was built: time, cost, tokens, what went wrong and what is uncertain. Counted from the record |
 | Files | What was built and passed its checks. Click a handover to see what it changed |
 | Record | Every event as stored, and the event that caused it |
 | State | The harness's own tables: tasks, leases, runs, inbox |
