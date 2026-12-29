@@ -16,11 +16,18 @@ import (
 	"github.com/krmayankk/perpetual/internal/controller"
 	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/publish"
+	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
 )
 
 //go:embed ui.html
 var page []byte
+
+//go:embed xterm/xterm.js
+var xtermJS []byte
+
+//go:embed xterm/xterm.css
+var xtermCSS []byte
 
 // Handler serves the page, the event stream, the current tables and the owner's commands.
 func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
@@ -28,9 +35,18 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 	for path, html := range map[string][]byte{"GET /{$}": page, "GET /how": architecture.Page} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; "+
-				"script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline' http://"+r.Host+"/xterm.css; "+
+				"script-src 'unsafe-inline' http://"+r.Host+"/xterm.js; connect-src 'self'; frame-ancestors 'none'")
 			w.Write(html)
+		})
+	}
+	for path, f := range map[string]struct {
+		kind string
+		body []byte
+	}{"GET /xterm.js": {"text/javascript", xtermJS}, "GET /xterm.css": {"text/css", xtermCSS}} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", f.kind+"; charset=utf-8")
+			w.Write(f.body)
 		})
 	}
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +105,7 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 		offer, err := github.Look(r.Context(), goal)
 		reply(w, offer, err)
 	})
+	terminals(mux, s, projects, team)
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) { stream(w, r, s, team) })
 	mux.HandleFunc("POST /command", func(w http.ResponseWriter, r *http.Request) {
 		var c struct {
@@ -117,7 +134,7 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 			err = s.Answer(req, c.Task, c.Text)
 		case "kill":
 			if err = s.Kill(req, c.Goal); err == nil {
-				err = controller.EndCancelled(s)
+				err = errors.Join(controller.EndCancelled(s), sandbox.EndShells(s.Home, c.Goal))
 			}
 		case "publish":
 			err = github.Publish(context.WithoutCancel(r.Context()), c.Goal, c.Account, c.Name, !c.Public, c.Report)
