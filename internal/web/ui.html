@@ -123,6 +123,7 @@
   #drawer { position: fixed; inset: 0 0 0 auto; width: min(500px, 100vw); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -8px 0 30px #0003; padding: 16px 20px 40px; overflow-y: auto; z-index: 5; }
   #drawer form.row input { flex: 1; min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--raise); } #drawer.wider { width: min(860px, 100vw); } #drawer summary { cursor: pointer; } #drawer summary h2 { display: inline; }
   .watch { background: #11161c; color: #e4eaf0; border-radius: 9px; padding: 12px 14px; height: 60vh; overflow: auto; margin: 10px 0 14px; } .watch pre { background: none; border: 0; padding: 0; margin: 0 0 8px; max-height: none; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 ui-monospace, monospace; color: inherit; }
+  .peeks { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; } .peek { display: grid; align-content: start; gap: 8px; text-align: left; font-weight: 400; cursor: pointer; width: 100%; } .peek pre { background: #11161c; color: #aab6c2; border: 0; border-radius: 8px; margin: 0; padding: 10px 12px; height: 114px; overflow: hidden; white-space: pre; text-overflow: ellipsis; font: 12.5px/1.5 ui-monospace, monospace; }
   .watch .ran { color: #6fd3e8; } .watch .out { color: #aab6c2; padding-left: 14px; } .watch .bad { color: #ff9d94; } .watch .did { color: #7f8c99; } .watch .you { color: #ffd479; } .watch .end { border-top: 1px solid #34404c; padding-top: 8px; } .watch .end.good { color: #7fdc9f; }
   @media (prefers-reduced-motion: no-preference) { .cursor { animation: blink 1s steps(2) infinite; } @keyframes blink { 50% { opacity: 0; } } }
   #drawer[hidden] { display: none; } #drawer h2 { margin-top: 20px; } #drawer h2:first-of-type { margin-top: 4px; }
@@ -396,6 +397,31 @@ function proposal(e) {
 function reply(text) {
   if (tab !== "chat") go("chat"); $("to").value = "plan"; $("to").dataset.picked = "1"; hint(); const q = $("question"); if (text && !q.value.includes(text)) q.value += (q.value && !q.value.endsWith("\n") ? "\n" : "") + text; q.focus(); q.setSelectionRange(q.value.length, q.value.length);
 }
+// What came back to a message for agents, right below it.
+const doing = /^(Running:|Writing|Changing|Reading|Looking for|Asking) /;
+function answers(e, talk) {
+  const put = (who, cls, text) => talk.append(el("div", "said", "", ...(who ? [whoSpan(who)] : []), el("p", cls, text))), heard = {};
+  for (const h of events) if (h.type === "heard" && h.cause === e.id) heard[h.run] = h; // the newest word of each run
+  for (const h of Object.values(heard)) {
+    const next = events.find(x => x.seq > h.seq && x.run === h.run && (x.type === "progress" && !x.body.command && !doing.test(x.body.text) || x.type === "run.ended"));
+    const text = h.body.text || next?.type === "progress" && next.body.text; // not every answer is marked as one
+    put(h.actor, text ? "" : "dim", text || (next ? "Has read this" : "Has read this and is answering"));
+  }
+  const later = busyOn(e.goal).filter(r => !heard[r.id] && r.at < e.at && (e.type === "revise" ? r.brief.role === "planner" : !e.task || r.task === e.task));
+  if (later.length) put("", "dim small", `${later.map(r => name(r.agent)).join(" and ")} will see this as soon as the command that is running has finished.`);
+  else if (e.type === "note" && !Object.keys(heard).length && !after(e)) put("", "dim small", "Nobody is building right now. Whoever starts next gets it.");
+}
+// A small window on an agent at work: the last few lines of what it does.
+function peekText(r) {
+  const m = nowOf.get(r.id), last = events.findLast(e => e.run === r.id && (e.type === "output" || e.type === "progress")), ran = last && events.findLast(e => e.run === r.id && e.type === "progress" && e.body.command);
+  const lines = m?.what ? [m.what, m.text] : !last ? ["Reading its brief"] : last.type === "output" || last === ran ? ["$ " + (ran?.body.command || "").split("\n")[0], m ? m.text : last.type === "output" ? last.body.text : ""] : [last.body.text];
+  const text = lines.join("\n").trimEnd().split("\n"); return (text.length > 5 ? [text[0], "…", ...text.slice(-3)] : text).join("\n");
+}
+function peek(r, promise) {
+  const text = el("pre", "", peekText(r)); text.dataset.peek = r.id;
+  const box = btn("said peek", "", () => open({run: r.id}), el("span", "", "", whoSpan(r.agent), el("span", "small dim", "", "  ", since(r.at), "  ", plainly(r.says))), text, el("span", "small dim", (promise ? promise + " " : "") + "Click to watch it work."));
+  return box;
+}
 function drawChat(view) {
   if (!chosen) return view.append(el("p", "dim", "Start a goal, and you can talk about it here."));
   const talk = el("div", "talk"), mine = cls => (_, ...k) => talk.append(el("div", "said " + cls, "", ...k)), news = (e, cls, text) => { const n = btn("link news small " + cls, text, () => open({event: e.seq})); talk.append(n); };
@@ -405,14 +431,8 @@ function drawChat(view) {
     const b = e.body, t = tasks.get(e.task);
     if (e.type === "goal.added") mine("mine")(e, b.text);
     if (e.type === "note" || e.type === "answer") mine("mine")(e, el("span", "dim small", t ? `About "${t.title}": ` : "To everyone working: "), b.text);
-    if (e.type === "note") {
-      const read = {}, on = busyOn(chosen).filter(r => !e.task || r.task === e.task); // the newest word of each run about this note
-      for (const h of events) if (h.type === "heard" && h.cause === e.id) read[h.run] = h;
-      for (const h of Object.values(read)) mine("")(h, whoSpan(h.actor), el("p", h.body.text ? "" : "dim", h.body.text || "Has read this"));
-      const later = on.filter(r => !read[r.id]);
-      if (later.length) mine("")(e, el("p", "dim small", `${later.map(r => name(r.agent)).join(" and ")} will see this as soon as the command that is running has finished.`));
-      else if (!Object.keys(read).length && !after(e)) mine("")(e, el("p", "dim small", "Nobody is building right now. Whoever starts next gets it."));
-    }
+    if (e.type === "revise") e.actor === "human" ? mine("mine")(e, el("span", "dim small", "To the planner: "), b.text) : news(e, "dim", b.text);
+    if (e.type === "note" || e.type === "revise" && e.actor === "human") answers(e, talk);
     if (e.type === "ask") {
       mine("mine")(e, b.text);
       const job = [...tasks.values()].find(x => x.asked === e.id), done = job && events.findLast(x => x.type === "reply" && x.task === job.id), run = job && [...runs.values()].findLast(r => r.task === job.id);
@@ -420,9 +440,7 @@ function drawChat(view) {
       else if (job) mine("")(e, whoSpan("guide"), el("p", "dim", job.state === "leased" ? run?.says || "Reading your question" : job.state === "ready" ? "Waiting for its turn" : job.state === "blocked" ? "I could not answer. " + lastLine(job.why) : "Stopped"));
     }
     if (e.type === "pages.saved") { const [saved, not] = words(e).split(" Not saved: "); news(e, "dim", saved + (not ? " See why the others were not." : "")); }
-    if (e.type === "revise") e.actor === "human" ? mine("mine")(e, el("span", "dim small", "To the planner: "), b.text) : news(e, "dim", b.text);
-    if (e.type === "revise") { const said = events.findLast(h => h.type === "heard" && h.cause === e.id && h.body.text); if (said) mine("")(said, whoSpan(said.actor), el("p", "", said.body.text)); }
-    if (e.type === "task.returned" && t?.kind === "plan") news(e, "bad", `The planner's try failed, and it tries again. ${lastLine(b.why).replace(/^not acceptable: /, "The plan did not fit: ")}`);
+    if (e.type === "task.returned" && t?.kind === "plan") news(e, "bad", /restarted$/.test(b.why) ? "The harness was restarted, so the planner starts again." : `The planner's try failed, and it tries again. ${lastLine(b.why).replace(/^not acceptable: /, "The plan did not fit: ")}`);
     if (e.type === "plan") mine("")(e, whoSpan(e.actor), ...proposal(e));
     if (/^plan\.(accepted|declined)$/.test(e.type) && e.actor === "human") news(e, "good", words(e));
     if (e.type === "task.verified") news(e, "good", "✓ " + words(e));
@@ -431,8 +449,9 @@ function drawChat(view) {
     if (e.type === "goal.stopped" || e.type === "goal.achieved" && built) { news(e, tone(e), words(e)); built = false; }
   }
   const thinking = planning(chosen), at = thinking && [...runs.values()].findLast(r => r.task === thinking.id && r.state === "running");
-  if (thinking) mine("")(null, whoSpan("planner"), el("span", "small dim", "", " ", at ? since(at.at) : ""), el("p", "", at ? plainly(at.says) : halted ? "Waits until you let work in again" : "Is about to start"),
-    el("p", "small dim", stepsOf(chosen).length ? "Its answer appears here. Nothing changes before you say OK." : "Its plan appears here."), ...(at ? [btn("link small", "Watch it work", () => open({run: at.id}))] : []));
+  if (thinking && !at) mine("")(null, whoSpan("planner"), el("p", "", halted ? "Waits until you let work in again" : "Is about to start"));
+  // Below the conversation, what is going on right now.
+  const atWork = busyOn(chosen); if (atWork.length) talk.append(el("div", "peeks", "", ...atWork.map(r => peek(r, r !== at ? "" : stepsOf(chosen).length ? "Its plan appears here. Nothing changes before you say OK." : "Its plan appears here."))));
   const active = goals.get(chosen).state === "active", ask = text => btn("", text, () => send({do: "ask", goal: chosen, text}));
   if (!halted) talk.append(el("div", "try", "", ask("What is going on?"), ask("What is this good for?"), active ? ask("What could go wrong?") : ask("How do I use it?"), ...(goals.get(chosen).state === "achieved" ? [btn("", "Change or extend it", () => reply(""))] : [])));
   view.append(talk);
@@ -735,7 +754,7 @@ function fillNow(n) {
   n.firstChild.textContent = !m ? "Working" : !m.what ? m.text.trimEnd() : `${m.what}\n${m.text}`;
 }
 function moment(m) {
-  nowOf.set(m.run, m); const n = $("now"); if (!n || +n.dataset.run !== m.run) return;
+  nowOf.set(m.run, m); for (const p of document.querySelectorAll(`[data-peek="${m.run}"]`)) p.textContent = peekText(runs.get(m.run)); const n = $("now"); if (!n || +n.dataset.run !== m.run) return;
   const log = n.parentNode, end = log.scrollHeight - log.scrollTop - log.clientHeight < 40; fillNow(n); if (end) log.scrollTop = log.scrollHeight; // unless you scrolled up to read
 }
 // One box for all of them, so that what you are typing survives a redraw.

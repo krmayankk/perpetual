@@ -24,6 +24,7 @@ and whether anything needs them. They never need a terminal or the raw record to
 | What happened | Fixed by |
 | --- | --- |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |
+| Answers were far from their questions, and the chat ended with bare commands | #39 |
 | A question to a planner at work got an answer that the page did not show, and nothing said why its plan was refused | #38 |
 | After you sent a request nothing said what happens next, Work opened scrolled to its end, and agents were described by raw commands | #36 |
 | Once a goal was finished you could not ask for a change to it | #35 |
