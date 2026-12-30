@@ -538,13 +538,21 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 		}
 		g.Goal = goal
 		if want.kind == "work" {
+			gone, seen := t.replaced(goal, g.Task), map[string]bool{}
+			for _, c := range g.Brief.Checks {
+				seen[c.Run] = true
+			}
 			for _, id := range t.list(`SELECT id FROM task WHERE goal = ? AND kind = 'work' AND state = 'verified' ORDER BY id`, goal) {
 				var earlier []Command
 				t.get(`SELECT checks FROM task WHERE id = ?`, []any{id}, &checks)
 				if err := json.Unmarshal([]byte(checks), &earlier); err != nil {
 					return err
 				}
-				g.Brief.Keep = append(g.Brief.Keep, earlier...)
+				for _, c := range earlier {
+					if key := (Replaced{Step: stepKey(id), Check: c.Name}); !gone[key] && !seen[c.Run] { // the same command need not run twice
+						g.Brief.Keep, seen[c.Run] = append(g.Brief.Keep, c), true
+					}
+				}
 			}
 		}
 		g.Brief.Role, g.Brief.Attempt, g.Brief.Rules = role, strikes+1, Rules
@@ -700,6 +708,16 @@ type Draft struct {
 	Proof  string    `json:"proof"`           // for the worker
 	Checks []Command `json:"checks"`          // for the verifier: the same, as commands
 	After  []string  `json:"after,omitempty"` // keys of tasks listed earlier
+
+	// Old checks that cannot hold any more once this is done. Only the owner can agree to that.
+	Replaces []Replaced `json:"replaces,omitempty"`
+}
+
+// Replaced is a check of a finished step that a later step makes untrue on purpose.
+type Replaced struct {
+	Step  string `json:"step"` // its key
+	Check string `json:"check"`
+	Why   string `json:"why"` // for the owner
 }
 
 // Command is a check that can be run: it passes if the command, run in the project's top folder, succeeds.
@@ -758,7 +776,11 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 			q := r.question()
 			event := t.emit(e, q)
 			t.endRun(run, "stuck", "", event)
-			t.block(h.goal, h.task, event, q)
+			if r.To == "planner" && h.role == "worker" {
+				t.clash(h.goal, h.task, event, r.Text+"\n"+r.Need+"\n"+r.Recommend+"\n"+r.Details, q)
+			} else {
+				t.block(h.goal, h.task, event, q)
+			}
 		case r.Type == "look" && h.role == "planner":
 			// Recorded, and counted, before anything is downloaded. Saved ends the run.
 			var web string
@@ -849,7 +871,7 @@ func (t *tx) addTask(goal int64, kind string, d Draft, cause string, after []int
 		t.do(`INSERT OR IGNORE INTO task_after VALUES (?, ?)`, id, a)
 	}
 	t.emit(Event{Type: "task.added", Actor: "controller", Recipient: "human", Goal: goal, Task: id, Cause: cause},
-		body{"kind": kind, "title": d.Title, "plain": d.Plain, "proof": d.Proof, "checks": d.Checks, "after": after})
+		body{"kind": kind, "title": d.Title, "plain": d.Plain, "proof": d.Proof, "checks": d.Checks, "after": after, "replaces": d.Replaces})
 	return id
 }
 
@@ -874,6 +896,11 @@ func (t *tx) verdict(e Event, h holding, r Report) error {
 	t.endRun(e.Run, "succeeded", "", event)
 	if !pass {
 		t.do(`UPDATE task SET finding = ? WHERE id = ?`, finding, h.task)
+		if again := t.sameOldCheck(h.task, event, r.Checks); again != "" {
+			t.clash(h.goal, h.task, event, finding, Report{Problem: "An older check keeps failing", Text: fmt.Sprintf("%q belongs to a finished step, and has failed twice here. Perhaps the two cannot both be true.", again),
+				Need: "What should be done about it?", Details: finding}.question())
+			return nil
+		}
 		t.strike(h.goal, h.task, "ready", event, finding)
 		return nil
 	}
@@ -1002,6 +1029,62 @@ func (t *tx) strike(goal, task int64, back, cause, why string) {
 	event := t.emit(Event{Type: "task.returned", Actor: "controller", Recipient: "controller", Goal: goal, Task: task, Cause: cause},
 		body{"why": why, "strikes": strikes, "state": back})
 	t.settle(task, back, event)
+}
+
+// sameOldCheck returns a check of a finished step that failed now and the time before, if the owner said nothing in between.
+func (t *tx) sameOldCheck(task int64, verdict string, now []Check) string {
+	var raw, before string
+	t.get(`SELECT checks FROM task WHERE id = ?`, []any{task}, &raw)
+	var own []Command
+	json.Unmarshal([]byte(raw), &own)
+	if !t.get(`SELECT body FROM event WHERE task = ? AND type = 'verdict' AND id <> ? AND seq > (SELECT max(seq) FROM event WHERE task = ? AND type IN ('task.added', 'task.changed', 'answer'))
+	           ORDER BY seq DESC LIMIT 1`, []any{task, verdict, task}, &before) {
+		return ""
+	}
+	var b struct{ Checks []Check }
+	json.Unmarshal([]byte(before), &b)
+	failed := map[string]bool{}
+	for i, c := range b.Checks {
+		failed[c.Name] = failed[c.Name] || i >= len(own) && !c.OK
+	}
+	for i, c := range now {
+		if i >= len(own) && !c.OK && failed[c.Name] {
+			return c.Name
+		}
+	}
+	return ""
+}
+
+// clash is for a step that cannot be finished as it was planned. More tries would only cost money, and no answer to the
+// worker can help, because neither of them can change a check. So the planner proposes what to change, and the owner
+// decides. If that did not help the first time, the owner is asked at once.
+func (t *tx) clash(goal, task int64, cause, why string, q body) {
+	var before int
+	t.get(`SELECT count(*) FROM event WHERE goal = ? AND task = ? AND type = 'task.blocked' AND json_extract(body, '$.planner')
+	         AND seq > (SELECT coalesce(max(seq), 0) FROM event WHERE goal = ? AND actor = 'human' AND type IN ('answer', 'plan.accepted', 'revise', 'goal.added'))`, []any{goal, task, goal}, &before)
+	if before > 0 {
+		t.block(goal, task, cause, q)
+		return
+	}
+	q["planner"] = true
+	t.block(goal, task, cause, q)
+	t.revise(goal, "controller", fmt.Sprintf("%s cannot be finished as it is planned:\n%s\nPropose the smallest change that solves this. Either change this step so that both can be true, or, if the older check is no longer right, let this step replace it. Change nothing else.",
+		stepKey(task), cut(why, 4000)), cause)
+}
+
+// replaced lists the checks that finished steps, and this one, make untrue on purpose.
+func (t *tx) replaced(goal, task int64) map[Replaced]bool {
+	gone := map[Replaced]bool{}
+	for _, id := range t.list(`SELECT id FROM task WHERE goal = ? AND kind = 'work' AND (state = 'verified' OR id = ?)`, goal, task) {
+		var raw string
+		t.get(`SELECT body FROM event WHERE task = ? AND type IN ('task.added', 'task.changed') ORDER BY seq DESC LIMIT 1`, []any{id}, &raw)
+		var b struct{ Replaces []Replaced }
+		json.Unmarshal([]byte(raw), &b)
+		for _, r := range b.Replaces {
+			gone[Replaced{Step: r.Step, Check: r.Check}] = true
+		}
+	}
+	return gone
 }
 
 // block hands a task to the owner. Everything else carries on.

@@ -50,7 +50,7 @@ func accept(t *testing.T, s *Store, g *Grant, r Report) {
 var (
 	checks = []Command{{Name: "c", Run: "true"}}
 	plan   = Report{Type: "plan", Tasks: []Draft{{Key: "a", Title: "A", Proof: "a works", Checks: checks},
-		{Key: "b", Title: "B", Proof: "b works", Checks: checks, After: []string{"a"}}}}
+		{Key: "b", Title: "B", Proof: "b works", Checks: []Command{{Name: "b", Run: "true # b"}}, After: []string{"a"}}}}
 	pass = Report{Type: "verdict", Pass: true, Work: "v", Checks: []Check{{Name: "c", OK: true}}}
 	fail = Report{Type: "verdict", Checks: []Check{{Name: "c", Output: "boom"}}}
 )
@@ -245,7 +245,7 @@ func TestBadPlansLeaveNothingBehind(t *testing.T) {
 func TestI4WhatWasCheckedIsWhatCounts(t *testing.T) {
 	s := open(t)
 	must(t, s.AddGoal(Request{"t", "1"}, "g"))
-	accept(t, s, next(t, s, "planner"), Report{Type: "plan", Tasks: []Draft{{Key: "a", Title: "A", Proof: "p", Checks: checks}, {Key: "b", Title: "B", Proof: "p", Checks: checks}}})
+	accept(t, s, next(t, s, "planner"), Report{Type: "plan", Tasks: []Draft{{Key: "a", Title: "A", Proof: "p", Checks: checks}, {Key: "b", Title: "B", Proof: "p", Checks: []Command{{Name: "b", Run: "true # b"}}}}})
 	a, b := next(t, s, "worker"), next(t, s, "worker")
 	accept(t, s, a, Report{Type: "handoff", Work: "a"})
 	accept(t, s, b, Report{Type: "handoff", Work: "b"})
