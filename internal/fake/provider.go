@@ -117,7 +117,7 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 func drafts(list []store.Draft) []map[string]any {
 	out := []map[string]any{}
 	for _, d := range list {
-		out = append(out, map[string]any{"key": d.Key, "title": d.Title, "plain": d.Plain, "proof": d.Proof, "checks": d.Checks, "after": append([]string{}, d.After...)})
+		out = append(out, map[string]any{"key": d.Key, "title": d.Title, "plain": d.Plain, "proof": d.Proof, "checks": d.Checks, "after": append([]string{}, d.After...), "replaces": append([]store.Replaced{}, d.Replaces...)})
 	}
 	return out
 }

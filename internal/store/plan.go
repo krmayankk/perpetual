@@ -198,7 +198,7 @@ func (t *tx) plan(e Event, h holding, r Report) error {
 		t.replan(h.goal, event)
 	case !changes: // it only answered
 		t.finish(h.goal, event)
-	case auto:
+	case auto && !slices.ContainsFunc(r.Tasks, func(d Draft) bool { return len(d.Replaces) > 0 }): // giving up a check always needs a person
 		_, err := t.accept(h.goal, "controller", event, r)
 		return err
 	default:
@@ -276,6 +276,11 @@ func (t *tx) apply(goal int64, cause string, p Report) error {
 				return fmt.Errorf("%w: every check of %q needs a name and a command", ErrInvalid, d.Key)
 			}
 		}
+		for _, r := range d.Replaces {
+			if err := t.replaceable(goal, r); err != nil {
+				return err
+			}
+		}
 		after := []int64{}
 		for _, key := range d.After {
 			id := ids[key]
@@ -309,6 +314,19 @@ func (t *tx) apply(goal int64, cause string, p Report) error {
 	return t.err
 }
 
+// replaceable says whether r names a check of a finished step.
+func (t *tx) replaceable(goal int64, r Replaced) error {
+	var raw string
+	var checks []Command
+	if t.get(`SELECT checks FROM task WHERE id = ? AND goal = ? AND kind = 'work' AND state = 'verified'`, []any{stepID(r.Step), goal}, &raw) {
+		json.Unmarshal([]byte(raw), &checks)
+	}
+	if r.Why == "" || !slices.ContainsFunc(checks, func(c Command) bool { return c.Name == r.Check }) {
+		return fmt.Errorf("%w: %q is not a check of a finished step %q, or it does not say why it must go", ErrInvalid, r.Check, r.Step)
+	}
+	return nil
+}
+
 // change rewrites a step that is not finished. Its files so far are kept for whoever does it next.
 func (t *tx) change(goal, id int64, d Draft, cause string, after []int64) {
 	t.cancel(id, cause)
@@ -322,7 +340,7 @@ func (t *tx) change(goal, id int64, d Draft, cause string, after []int64) {
 		t.do(`INSERT OR IGNORE INTO task_after VALUES (?, ?)`, id, a)
 	}
 	t.emit(Event{Type: "task.changed", Actor: "controller", Recipient: "human", Goal: goal, Task: id, Cause: cause},
-		body{"title": d.Title, "plain": d.Plain, "proof": d.Proof, "checks": d.Checks, "after": after, "state": "ready"})
+		body{"title": d.Title, "plain": d.Plain, "proof": d.Proof, "checks": d.Checks, "after": after, "replaces": d.Replaces, "state": "ready"})
 }
 
 // cancel ends whatever is being done on a task. The agent's process is ended by the controller, which sees
@@ -350,6 +368,7 @@ func (t *tx) finish(goal int64, cause string) {
 
 func (t *tx) steps(goal int64) string {
 	var b strings.Builder
+	gone := t.replaced(goal, 0)
 	for _, id := range t.list(`SELECT id FROM task WHERE goal = ? AND kind = 'work' AND state <> 'abandoned' ORDER BY id`, goal) {
 		var title, proof, state, raw string
 		t.get(`SELECT title, proof, state, checks FROM task WHERE id = ?`, []any{id}, &title, &proof, &state, &raw)
@@ -357,16 +376,22 @@ func (t *tx) steps(goal int64) string {
 		for _, a := range t.list(`SELECT after FROM task_after WHERE task = ? ORDER BY after`, id) {
 			fmt.Fprintf(&b, "  after %s\n", stepKey(a))
 		}
-		if state == "verified" {
-			continue
+		if state != "verified" {
+			fmt.Fprintf(&b, "  Done when: %s\n", proof)
 		}
-		fmt.Fprintf(&b, "  Done when: %s\n", proof)
 		var checks []Command
 		if err := json.Unmarshal([]byte(raw), &checks); err != nil && t.err == nil {
 			t.err = err
 		}
 		for _, c := range checks {
-			fmt.Fprintf(&b, "  Check %q: %s\n", c.Name, c.Run)
+			if state == "verified" && gone[Replaced{Step: stepKey(id), Check: c.Name}] {
+				continue
+			}
+			run := c.Run
+			if state == "verified" {
+				run = cut(run, 3000)
+			}
+			fmt.Fprintf(&b, "  Check %q: %s\n", c.Name, run)
 		}
 	}
 	return b.String()

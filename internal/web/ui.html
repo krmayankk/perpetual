@@ -280,7 +280,7 @@ function words(e) {
     case "verdict": return (b.pass ? "✓ It works. " : "✗ Rejected. ") + b.checks.map(c => `${c.ok ? "✓" : "✗"} ${c.name}${c.ok ? "" : " → " + lastLine(c.output)}`).join("; ");
     case "task.verified": return `Verified: ${title}`;
     case "task.returned": return `Back in the queue: ${title}. ${lastLine(b.why)}`;
-    case "task.blocked": return `Needs you: ${b.problem || title}. ${b.need}`;
+    case "task.blocked": return b.planner ? `${title || "A step"}: ${b.problem || "it cannot be finished as planned"}. ${b.text} The planner now works out what to change, and you decide.` : `Needs you: ${b.problem || title}. ${b.need}`;
     case "run.ended": return b.state === "succeeded" ? "Thanks, that's recorded" : b.state === "stuck" ? "Thanks for stopping. I'll ask." : `Your run is over (${b.state}). ${b.why}`;
     case "goal.achieved": return "Goal achieved. Every task is verified.";
     case "goal.reopened": return "Open again, to change it.";
@@ -387,6 +387,8 @@ function proposal(e) {
     const by = open && works(r); if (by) li.append(el("div", "small bad", `${name(by.agent)} is working on it and would be stopped. Its files are kept.`)); return li;
   })));
   if (d.stay) box.append(el("p", "small dim", `${d.stay === 1 ? "The other step stays" : `The other ${d.stay} steps stay`} as ${d.stay === 1 ? "it is" : "they are"}.`));
+  const old = (b.tasks || []).flatMap(t => t.replaces || []);
+  if (old.length) box.append(el("h2", "", "Older checks that would no longer count"), el("p", "small dim", "This change makes them untrue. Nothing is given up unless you agree."), el("ul", "", "", ...old.map(x => el("li", "gone", "", el("b", "", x.check), el("div", "small", x.why)))));
   if (b.asks?.length) box.append(el("h2", "", "Is this OK for you?"), el("ul", "", "", ...b.asks.map(a => el("li", "", "", a.question, el("div", "small dim", a.recommend), ...(open ? [btn("link small", "I want it otherwise", () => reply(a.question + " "))] : [])))));
   if (!open) { box.append(el("p", "small dim", e.outcome || "")); return out; }
   const no = el("p", "small bad"), answer = what => async () => { if (!await send({do: what, goal: e.goal, plan: e.id})) { no.textContent = $("error").textContent; $("error").textContent = ""; } };
@@ -435,7 +437,7 @@ function drawChat(view) {
     if (e.type === "goal.added") mine("mine")(e, b.text);
     const passed = byID[e.cause]?.type === "reply"; // your words are above already
     if (e.type === "note" && !passed || e.type === "answer") mine("mine")(e, el("span", "dim small", t ? `About "${t.title}": ` : "To everyone working: "), b.text);
-    if (e.type === "revise" && !passed) e.actor === "human" ? mine("mine")(e, el("span", "dim small", "To the planner: "), b.text) : news(e, "dim", b.text);
+    if (e.type === "revise" && !passed) e.actor === "human" ? mine("mine")(e, el("span", "dim small", "To the planner: "), b.text) : /^step-\d+ cannot be finished/.test(b.text) || news(e, "dim", b.text); // the line above says so already
     if (e.type === "note" || e.type === "revise" && e.actor === "human") answers(e, talk);
     if (e.type === "ask") {
       mine("mine")(e, b.text);
@@ -448,7 +450,7 @@ function drawChat(view) {
     if (e.type === "plan") mine("")(e, whoSpan(e.actor), ...proposal(e));
     if (/^plan\.(accepted|declined)$/.test(e.type) && e.actor === "human") news(e, "good", words(e));
     if (e.type === "task.verified") news(e, "good", "✓ " + words(e));
-    if (e.type === "task.blocked" && t.kind !== "ask") news(e, "bad", words(e));
+    if (e.type === "task.blocked" && t.kind !== "ask") news(e, b.planner ? "" : "bad", words(e));
     if (e.type === "task.verified") built = true;
     if (e.type === "goal.stopped" || e.type === "goal.achieved" && built) { news(e, tone(e), words(e)); built = false; }
   }
@@ -540,7 +542,7 @@ function drawTeam(view) {
   const heads = el("div", "heads"), plot = el("div", "plot"), wide = el("div", "wide"); wide.style.cssText = `width:${width}px;height:${height}px`;
   const mid = b => lanes.indexOf(b.lane) * LANE + LANE / 2;
   for (const who of lanes) {
-    const run = [...runs.values()].findLast(r => r.agent === who), busy = run?.state === "running", asked = [...tasks.values()].filter(t => t.state === "blocked").length + [...goals.values()].filter(g => g.offer).length;
+    const run = [...runs.values()].findLast(r => r.agent === who), busy = run?.state === "running", asked = [...tasks.values()].filter(t => needsYou(t)).length + [...goals.values()].filter(g => g.offer).length;
     const text = who === "human" ? (asked ? `${asked} waiting for you` : "Nothing needs you") : busy ? (run.goal !== chosen ? `Goal ${run.goal}: ` : "") + plainly(run.says) : "Idle";
     const h = btn("head" + (busy ? " busy" : ""), "", () => who === "human" ? 0 : open({agent: who}), whoSpan(who), el("span", "now small " + (who === "human" && asked ? "bad" : "dim"), text));
     h.style.setProperty("--who", color(who)); h.title = text; heads.append(h);
@@ -618,9 +620,9 @@ function drawPlan(view) {
     const run = [...runs.values()].findLast(r => r.task === t.id && r.state === "running"), wait = (t.after || []).filter(id => tasks.get(id)?.state !== "verified").map(id => number(tasks.get(id)));
     const now = run ? [el("div", "small", "", whoSpan(run.agent), ` ${run.brief.role === "verifier" ? "is checking it" : "is building it"}, for `, since(run.at)), ...(run.says ? [el("div", "small dim clip", plainly(run.says))] : []),
       ...(run.saved ? [el("div", "small", `So far: ${sizes(run.saved)} (${run.saved.files.slice(0, 3).map(f => f.path).join(", ")}${run.saved.count > 3 ? " and more" : ""})`)] : [])] : [];
-    return trace(btn("step " + (t.state === "blocked" ? "asks" : run ? "active" : t.state), "", () => open(run ? {run: run.id} : {task: t.id}),
-      el("span", "small " + (t.state === "verified" ? "good" : t.state === "blocked" ? "bad" : run ? "now" : "dim"), `${number(t)} · ` + 
-        {ready: wait.length ? "Waits for " + list(wait) : "Next", leased: "Being built", submitted: "Waits to be checked", verifying: "Being checked", verified: "✓ Works", blocked: "Needs you", abandoned: "Stopped"}[t.state]),
+    return trace(btn("step " + (needsYou(t) ? "asks" : run ? "active" : t.state), "", () => open(run ? {run: run.id} : {task: t.id}),
+      el("span", "small " + (t.state === "verified" ? "good" : needsYou(t) ? "bad" : run ? "now" : "dim"), `${number(t)} · ` + 
+        {ready: wait.length ? "Waits for " + list(wait) : "Next", leased: "Being built", submitted: "Waits to be checked", verifying: "Being checked", verified: "✓ Works", blocked: withPlanner(t) ? "The planner is changing it" : "Needs you", abandoned: "Stopped"}[t.state]),
       el("b", "", t.title), el("span", "small dim", t.plain || ""), ...now), t.id);
   };
   const bar = el("div", "progress"); bar.append(el("i")); bar.firstChild.style.width = 100 * done / mine.length + "%";
@@ -845,6 +847,8 @@ function question(t) {
   if (details) box.append(el("details", "", "", el("summary", "", "Details"), ...md(details)));
   return box;
 }
+// A step that cannot be finished as planned waits for the planner first, and only then for you.
+const withPlanner = t => t.state === "blocked" && t.ask?.planner && (planning(t.goal) || !!goals.get(t.goal)?.offer), needsYou = t => t.state === "blocked" && !withPlanner(t);
 function drawNeeds() {
   for (const g of goals.values()) {
     const key = "plan" + g.id, old = asks.get(key); if (old && old.dataset.plan !== g.offer) { old.remove(); asks.delete(key); }
@@ -853,7 +857,7 @@ function drawNeeds() {
     box.dataset.plan = g.offer; asks.set(key, box); $("needs").append(box);
   }
   for (const t of tasks.values()) {
-    if (t.state !== "blocked") { asks.get(t.id)?.remove(); asks.delete(t.id); continue; }
+    if (!needsYou(t)) { asks.get(t.id)?.remove(); asks.delete(t.id); continue; }
     if (!asks.has(t.id)) { asks.set(t.id, question(t)); $("needs").append(asks.get(t.id)); }
     const others = [...tasks.values()].filter(x => x.goal === t.goal && x !== t && x.kind === "work" && !["verified", "abandoned", "blocked"].includes(x.state));
     const going = others.some(x => x.state !== "ready" || !waitingFor(x).length);
@@ -966,7 +970,7 @@ return drawTerminal;
 const called = g => g.name || g.text.split(/[\n.!?]/).find(l => l.trim())?.trim() || "Goal " + g.id;
 function standing(g) {
   const all = [...tasks.values()].filter(t => t.goal === g.id), w = stepsOf(g.id), done = w.filter(t => t.state === "verified").length;
-  const needs = all.some(t => t.state === "blocked") || !!g.offer, steps = planning(g.id) && w.length && done === w.length ? "planning your change" : w.length ? `${done} of ${w.length} steps` : g.offer ? "read the plan" : "planning";
+  const needs = all.some(t => needsYou(t)) || !!g.offer, steps = planning(g.id) && w.length && done === w.length ? "planning your change" : w.length ? `${done} of ${w.length} steps` : g.offer ? "read the plan" : "planning";
   return {needs, busy: [...runs.values()].some(r => r.goal === g.id && r.state === "running"), tone: needs ? "bad" : {achieved: "good", stopped: "bad"}[g.state] || "dim",
     text: [needs ? "Needs you" : {achieved: "Done", stopped: "Stopped", active: "Working"}[g.state], ...(g.state === "achieved" ? [] : [steps]), ...(g.cost ? [money(g.cost)] : [])].join(" · ")};
 }
@@ -976,7 +980,7 @@ function spending() {
 }
 let lastView = "";
 function draw() {
-  const busy = [...runs.values()].filter(r => r.state === "running").length, stuck = [...tasks.values()].filter(t => t.state === "blocked").length + [...goals.values()].filter(g => g.offer).length;
+  const busy = [...runs.values()].filter(r => r.state === "running").length, stuck = [...tasks.values()].filter(t => needsYou(t)).length + [...goals.values()].filter(g => g.offer).length;
   $("sum").textContent = `${busy} of ${team.length} agents working, ${team.some(a => a.sandbox) ? "each in its own sandbox" : "not sandboxed"}`;
   $("money").textContent = spending(); $("money").classList.toggle("bad", limit > 0 && spent > .85 * limit); $("money").disabled = !team.some(a => a.door);
   if (!stuck) $("needs").hidden = true;

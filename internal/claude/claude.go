@@ -51,6 +51,7 @@ The owner reads the plan before any work starts, and may talk with you about it,
 - As long as the team has no steps, always give the whole plan, with the changes.
 - Once it has steps, give in "tasks" only those that are new or different, and in "drop" the keys of those that are no longer wanted. The rest stays as it is. A step that is different keeps its key, such as step-12, and is given in full. A step can come "after" any of the existing ones, by key. To change nothing, leave both empty.
   - Finished steps stay. To change what one made, add a step.
+  - The checks of finished steps run again after every later step, and must still pass. So compare each step you plan with them, such as one that counts how many examples there are. If they cannot both be true, plan it differently. If that would be worse for the owner, list the old check in "replaces", with the key of its step, its exact name, and in "why" one plain sentence for the owner, who decides. What was still right in it belongs in the checks of the new step. Otherwise leave "replaces" empty.
   - Whoever works on a step that you change or drop is stopped, so touch only what the message needs.
   - Only your newest answer can be accepted. If your last proposal was not, repeat what should still count.
 
@@ -76,7 +77,8 @@ You have no network, but pages can be downloaded for you before you plan. Do thi
 const plannerShape = `{"type":"object","additionalProperties":false,"required":["outcome","text","problem","need","recommend","details","urls","about","tasks","drop","asks"],"properties":{
 "outcome":{"type":"string","enum":["plan","stuck","look"]},"text":{"type":"string"},"problem":{"type":"string"},"need":{"type":"string"},"recommend":{"type":"string"},"details":{"type":"string"},"urls":{"type":"array","items":{"type":"string"}},
 "about":{"type":"object","additionalProperties":false,"required":["name","what","helps","story","try"],"properties":{"name":{"type":"string"},"what":{"type":"string"},"helps":{"type":"string"},"story":{"type":"string"},"try":{"type":"string"}}},
-"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["key","title","plain","proof","checks","after"],"properties":{
+"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["key","title","plain","proof","checks","after","replaces"],"properties":{
+"replaces":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["step","check","why"],"properties":{"step":{"type":"string"},"check":{"type":"string"},"why":{"type":"string"}}}},
 "key":{"type":"string"},"title":{"type":"string"},"plain":{"type":"string"},"proof":{"type":"string"},
 "checks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","run"],"properties":{"name":{"type":"string"},"run":{"type":"string"}}}},
 "after":{"type":"array","items":{"type":"string"}}}}},
@@ -103,10 +105,11 @@ If you cannot do it within the rules, set "outcome" to "stuck" and ask the owner
   - "recommend": what you would do in their place, as an instruction to the next worker that can be sent as it is. One or two sentences. Leave it empty only if you really cannot tell, for example because it depends on their taste.
   - "details": everything else worth knowing, in simple Markdown.
 Leave "changed" and "risk" empty. Your files are kept for the worker that carries on.
+If two checks contradict each other, or a check under "Must still pass" contradicts your task, nobody can answer that away, and trying again does not help. Then set "outcome" to "clash" and fill in the same fields. The planner proposes a change, and the owner decides.
 `
 
 const workerShape = `{"type":"object","additionalProperties":false,"required":["outcome","changed","risk","problem","text","need","recommend","details"],"properties":{
-"outcome":{"type":"string","enum":["done","stuck"]},"changed":{"type":"string"},"risk":{"type":"string"},"problem":{"type":"string"},"text":{"type":"string"},"need":{"type":"string"},"recommend":{"type":"string"},"details":{"type":"string"}}}`
+"outcome":{"type":"string","enum":["done","stuck","clash"]},"changed":{"type":"string"},"risk":{"type":"string"},"problem":{"type":"string"},"text":{"type":"string"},"need":{"type":"string"},"recommend":{"type":"string"},"details":{"type":"string"}}}`
 
 const guide = `You are the guide in a team of agents. The owner asks you about one goal the team is working on, and you answer. You do not do the work.
 
@@ -475,6 +478,8 @@ func answer(gaveUp bool, why string, o *output) (store.Report, error) {
 		return store.Report{}, errors.New("Claude Code ended without an answer")
 	case o.Answer != "":
 		return store.Report{Type: "reply", Text: o.Answer, To: o.To}, nil
+	case o.Outcome == "clash":
+		return store.Report{Type: "stuck", To: "planner", Problem: o.Problem, Text: o.Text, Need: o.Need, Recommend: o.Recommend, Details: o.Details}, nil
 	case o.Outcome == "stuck":
 		return store.Report{Type: "stuck", Problem: o.Problem, Text: o.Text, Need: o.Need, Recommend: o.Recommend, Details: o.Details}, nil
 	case o.Outcome == "done":

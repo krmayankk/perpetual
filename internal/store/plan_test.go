@@ -10,7 +10,7 @@ import (
 )
 
 func draft(key string, after ...string) Draft {
-	return Draft{Key: key, Title: strings.ToUpper(key), Proof: key + " works", Checks: checks, After: after}
+	return Draft{Key: key, Title: strings.ToUpper(key), Proof: key + " works", Checks: []Command{{Name: "c " + key, Run: "true # " + key}}, After: after}
 }
 
 func offerOf(t *testing.T, s *Store) (id string) {
@@ -407,5 +407,91 @@ func TestOnlyAMessageOfThatKindIsPassedOn(t *testing.T) {
 	must(t, s.Kill(req(), 1))
 	if state(t, s, "goal", 1) != "achieved" || kinds(t, s, "revise") != 0 {
 		t.Fatal("something was started")
+	}
+}
+
+// clashing is a finished project with a new step that fails a check of an old one.
+func clashing(t *testing.T) (*Store, func() Request, func() *Grant) {
+	s, req := finished(t)
+	must(t, s.Revise(req(), 1, "add c"))
+	d := draft("c")
+	d.Checks = []Command{{Name: "own", Run: "own"}}
+	accept(t, s, next(t, s, "planner"), Report{Type: "plan", Text: "ok", Tasks: []Draft{d}})
+	must(t, s.AcceptPlan(req(), 1, offerOf(t, s)))
+	return s, req, func() *Grant {
+		t.Helper()
+		accept(t, s, next(t, s, "worker"), Report{Type: "handoff", Work: "w"})
+		return next(t, s, "verifier")
+	}
+}
+
+func failOld(g *Grant) Report {
+	r := Report{Type: "verdict", Work: "v", Checks: []Check{{Name: "own", OK: true}}}
+	for i, c := range g.Brief.Keep {
+		r.Checks = append(r.Checks, Check{Name: c.Name, OK: i > 0, Output: "counts eight, found thirteen"})
+	}
+	return r
+}
+
+// The same old check failing twice is a contradiction. The planner proposes to give it up, and only the owner can agree.
+func TestAContradictionGoesToThePlannerAndThenTheOwner(t *testing.T) {
+	s, req, checked := clashing(t)
+	v := checked()
+	accept(t, s, v, failOld(v))
+	v = checked()
+	old := v.Brief.Keep[0].Name
+	accept(t, s, v, failOld(v))
+	if g, _ := s.Next("w", "worker", time.Minute); g != nil {
+		t.Fatal("it is tried a third time")
+	}
+	p := next(t, s, "planner")
+	talk := strings.Join(p.Brief.Talk, "\n")
+	if !strings.Contains(talk, "counts eight, found thirteen") || !strings.Contains(p.Brief.Steps, fmt.Sprintf("Check %q", old)) {
+		t.Fatalf("the planner does not see what clashes: %s\n%s", talk, p.Brief.Steps)
+	}
+	var step, key string
+	must(t, s.db.QueryRow(`SELECT 'step-' || max(id) FROM task WHERE kind = 'work'`).Scan(&key))
+	must(t, s.db.QueryRow(`SELECT 'step-' || min(id) FROM task WHERE kind = 'work' AND checks LIKE '%"' || ? || '"%'`, old).Scan(&step))
+	d := draft(key)
+	for _, bad := range []Replaced{{step, old, ""}, {step, "no such check", "x"}, {key, "own", "x"}} {
+		d.Replaces = []Replaced{bad}
+		if _, err := s.Accept(p.Run, p.Fence, Report{Type: "plan", Text: "ok", Tasks: []Draft{d}}); !errors.Is(err, ErrInvalid) {
+			t.Fatal(bad, err)
+		}
+	}
+	d.Replaces = []Replaced{{step, old, "There are more than eight now."}}
+	must(t, s.write(func(t *tx) error { t.do(`UPDATE goal SET auto = 1`); return nil }))
+	accept(t, s, p, Report{Type: "plan", Text: "ok", Tasks: []Draft{d}})
+	if g, _ := s.Next("w", "worker", time.Minute); g != nil {
+		t.Fatal("a check was given up without the owner")
+	}
+	must(t, s.AcceptPlan(req(), 1, offerOf(t, s)))
+	v = checked()
+	if len(v.Brief.Keep) != 1 || v.Brief.Keep[0].Name == old {
+		t.Fatalf("%+v", v.Brief.Keep)
+	}
+	accept(t, s, v, Report{Type: "verdict", Pass: true, Work: "v", Checks: []Check{{Name: "c", OK: true}}})
+	if state(t, s, "goal", 1) != "achieved" {
+		t.Fatal("it is not finished")
+	}
+	must(t, s.Revise(req(), 1, "more")) // and it stays given up
+	if p = next(t, s, "planner"); strings.Contains(p.Brief.Steps, fmt.Sprintf("Check %q: old", old)) {
+		t.Fatal("the planner still sees it")
+	}
+}
+
+// A worker may say so at once. If the planner's change did not help, the owner is asked instead of going round.
+func TestAWorkerReportsAContradictionOnce(t *testing.T) {
+	s, _, _ := clashing(t)
+	says := Report{Type: "stuck", To: "planner", Text: "Both cannot be true.", Need: "Which one?"}
+	accept(t, s, next(t, s, "worker"), says)
+	p := next(t, s, "planner")
+	must(t, s.write(func(t *tx) error { t.do(`UPDATE goal SET auto = 1`); return nil })) // nobody is asked in between
+	var key string
+	must(t, s.db.QueryRow(`SELECT 'step-' || max(id) FROM task WHERE kind = 'work'`).Scan(&key))
+	accept(t, s, p, Report{Type: "plan", Text: "ok", Tasks: []Draft{draft(key)}})
+	accept(t, s, next(t, s, "worker"), says)
+	if g, _ := s.Next("p", "planner", time.Minute); g != nil {
+		t.Fatal("it goes round in a circle")
 	}
 }
