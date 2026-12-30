@@ -450,6 +450,11 @@ function drawChat(view) {
     if (e.type === "plan") mine("")(e, whoSpan(e.actor), ...proposal(e));
     if (/^plan\.(accepted|declined)$/.test(e.type) && e.actor === "human") news(e, "good", words(e));
     if (e.type === "task.verified") news(e, "good", "✓ " + words(e));
+    if (e.type === "handoff" && b.fault) {
+      const words = "Give this a step of its own: " + b.fault, asked = events.some(x => x.type === "revise" && x.goal === e.goal && x.body.text === words);
+      news(e, "", `Found on the way, and left alone: ${b.fault}`);
+      if (asked) talk.append(el("p", "dim small", "✓ You asked for a step of its own")); else if (goals.get(e.goal).state !== "stopped") talk.append(el("div", "row", "", btn("small", "Give it a step of its own", () => send({do: "revise", goal: e.goal, text: words}))));
+    }
     if (e.type === "task.blocked" && t.kind !== "ask") news(e, b.planner ? "" : "bad", words(e));
     if (e.type === "task.verified") built = true;
     if (e.type === "goal.stopped" || e.type === "goal.achieved" && built) { news(e, tone(e), words(e)); built = false; }

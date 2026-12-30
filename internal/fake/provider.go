@@ -23,7 +23,7 @@ const SlowWord = "(take your time)"
 const HangWord = "(get stuck in a command)"
 
 func done() map[string]any {
-	return map[string]any{"outcome": "done", "changed": "The calculator does this now", "risk": "Only tried on one sum", "text": "", "problem": "", "need": "", "recommend": "", "details": ""}
+	return map[string]any{"outcome": "done", "changed": "The calculator does this now", "risk": "Only tried on one sum", "fault": "", "text": "", "problem": "", "need": "", "recommend": "", "details": ""}
 }
 
 // Provider stands in for a model provider. It plans the calculator and builds it, so the real Claude

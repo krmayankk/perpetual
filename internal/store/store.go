@@ -661,6 +661,7 @@ type Report struct {
 	Changed string   `json:"changed,omitempty"` // handoff
 	Patch   []byte   `json:"patch,omitempty"`   // handoff, saved: every change to the files
 	Risk    string   `json:"risk,omitempty"`    // handoff
+	Fault   string   `json:"fault,omitempty"`   // handoff: something else that is wrong, which it left alone
 	Pass    bool     `json:"pass,omitempty"`    // verdict
 	Checks  []Check  `json:"checks,omitempty"`  // verdict
 
@@ -798,7 +799,7 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 			if r.Work == "" {
 				return fmt.Errorf("%w: a handover needs changed files", ErrInvalid)
 			}
-			event := t.emit(e, body{"text": r.Text, "changed": r.Changed, "risk": r.Risk, "work": r.Work})
+			event := t.emit(e, body{"text": r.Text, "changed": r.Changed, "risk": r.Risk, "fault": cut(r.Fault, 600), "work": r.Work})
 			t.do(`UPDATE task SET work = ? WHERE id = ?`, r.Work, h.task)
 			t.settle(h.task, "submitted", event)
 			t.endRun(run, "succeeded", "", event)
