@@ -234,8 +234,9 @@ func TestI6AKillDuringStartUpLeavesNothing(t *testing.T) {
 		must(t, s.Kill(store.Request{Source: "t", ID: fmt.Sprint("k", i)}, int64(i+1)))
 		must(t, controller.EndCancelled(s))
 	}
-	eventually(t, "no container is left", 5*time.Second, func() bool { return containers(t, home) == 0 })
-	time.Sleep(time.Second) // nor turns up late
+	// Docker may finish making one after the kill. It is empty, and goes as well.
+	eventually(t, "no container is left", 10*time.Second, func() bool { return containers(t, home) == 0 })
+	time.Sleep(3 * time.Second) // nor turns up late
 	if n := containers(t, home); n != 0 {
 		t.Fatalf("%d containers turned up after the kill", n)
 	}
