@@ -333,7 +333,7 @@ func (c *Controller) listen(ctx context.Context, g *store.Grant, f *files, out i
 			return leaked
 		}
 		if r.Type == "live" {
-			c.Store.Live.Show(g.Run, r.What, r.Text)
+			c.Store.Live.Show(g.Run, r.What, r.Text, r.Doing)
 			continue
 		}
 		if r.Type != "saved" && r.Type != "heard" { // before it is in the record, so that a page never sees the piece after the whole

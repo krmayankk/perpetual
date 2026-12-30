@@ -233,7 +233,7 @@ func Run(in io.Reader, out io.Writer, model string) error {
 			waiting.seen(r.Note)
 		}
 		send(r)
-	}, func() { stdin.Close() })
+	}, func() { stdin.Close() }, (&watcher{parent: cmd.Process.Pid, login: login}).look)
 	if exit := cmd.Wait(); err == nil && exit != nil {
 		err = fmt.Errorf("Claude Code failed: %w", exit)
 	}
@@ -406,14 +406,17 @@ var outputs = filepath.Join(os.TempDir(), "claude-*", "*", "*", "tasks", "*.outp
 //
 // finish is called at every result, and tells Claude Code that no more messages will come. If one came just
 // before, it is still answered, with another result. The last one counts.
-func Translate(stream io.Reader, send func(store.Report), finish func()) (store.Report, error) {
+func Translate(stream io.Reader, send func(store.Report), finish func(), program func() string) (store.Report, error) {
 	lines := bufio.NewReader(stream)
 	result, failed := store.Report{}, errors.New("Claude Code stopped without an answer")
 	last := ""     // the newest note that has no answer yet
 	words := false // whether something was said since, which may be the answer without the words we asked for
 	heard := func(note, text string) { send(store.Report{Type: "heard", Note: note, Text: text}) }
 	shown := map[string]bool{} // the calls whose output is worth showing
-	now := newLive(outputs, func(what, text string) { send(store.Report{Type: "live", What: what, Text: text}) })
+	now := newLive(outputs, func(what, text, doing string) {
+		send(store.Report{Type: "live", What: what, Text: text, Doing: doing})
+	})
+	now.doing = program
 	over := make(chan struct{})
 	defer close(over)
 	go now.follow(over)

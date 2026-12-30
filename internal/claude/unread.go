@@ -3,8 +3,6 @@ package claude
 import (
 	"fmt"
 	"os"
-	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -61,27 +59,12 @@ func (u *unread) follow(over <-chan struct{}) {
 // endCommand ends the newest command that parent has started, with all that belongs to it, if it has run for so long.
 // Older ones run in the background, and do not keep the model from reading.
 func endCommand(parent int, age time.Duration) bool {
-	newest, began := 0, -1.0
-	dirs, _ := os.ReadDir("/proc")
-	for _, d := range dirs {
-		pid, err := strconv.Atoi(d.Name())
-		if err != nil {
-			continue
-		}
-		stat, _ := os.ReadFile("/proc/" + d.Name() + "/stat")
-		f := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:])) // from the third field on
-		if len(f) < 20 || f[0] == "Z" || f[1] != strconv.Itoa(parent) || f[2] != d.Name() {
-			continue // commands lead a group of their own
-		}
-		if start, _ := strconv.ParseFloat(f[19], 64); start > began {
-			newest, began = pid, start
-		}
-	}
+	all := processes()
+	newest := command(all, parent)
 	var up float64
 	raw, _ := os.ReadFile("/proc/uptime")
 	fmt.Sscan(string(raw), &up)
-	const ticks = 100 // in a second, on every Linux that Go runs on
-	if newest == 0 || up-began/ticks < age.Seconds() || syscall.Kill(-newest, syscall.SIGTERM) != nil {
+	if newest == 0 || up-all[newest].start/ticks < age.Seconds() || syscall.Kill(-newest, syscall.SIGTERM) != nil {
 		return false
 	}
 	time.AfterFunc(time.Second, func() { syscall.Kill(-newest, syscall.SIGKILL) })

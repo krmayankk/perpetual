@@ -21,6 +21,8 @@ type Moment struct {
 	Run  int64  `json:"run"`
 	What string `json:"what"` // what it is writing, or "" for the output of a command
 	Text string `json:"text"`
+	// Which program is at work in the command, and whether it is busy. A command may print nothing for minutes.
+	Doing string `json:"doing,omitempty"`
 }
 
 // MaxLive is how much of it is shown, counted from the end.
@@ -39,14 +41,14 @@ func Tail(s string, most int) string {
 }
 
 // Show replaces what a run is showing. It is cut here too, because agents are not trusted.
-func (l *Live) Show(run int64, what, text string) {
+func (l *Live) Show(run int64, what, text, doing string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.now == nil {
 		l.now = map[int64]Moment{}
 	}
 	l.n++
-	l.now[run] = Moment{N: l.n, Run: run, What: strings.ToValidUTF8(Tail(what, 100), ""), Text: strings.ToValidUTF8(Tail(text, MaxLive), "")}
+	l.now[run] = Moment{N: l.n, Run: run, What: strings.ToValidUTF8(Tail(what, 100), ""), Text: strings.ToValidUTF8(Tail(text, MaxLive), ""), Doing: strings.ToValidUTF8(Tail(doing, 100), "")}
 }
 
 // Clear is for when it is complete, or the run is over.
