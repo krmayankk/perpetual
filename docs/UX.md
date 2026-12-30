@@ -12,7 +12,6 @@ and whether anything needs them. They never need a terminal or the raw record to
 | --- | --- | --- |
 | 2 | An achieved goal opens on the chat, not on what you can do with the result | It shows how to use it by itself, with sample data. Since #25 you can run it in the page |
 | 3 | The planner guesses what you want | It goes back and forth with you, using concrete examples, before anything is built |
-| 4 | A plan cannot be accepted, rejected or changed | It can, also while it is being built |
 | 6 | The list of projects shows name, state, cost and last activity, but not what is published or what it is for | A home page that shows this for all of them |
 | 9 | During planning, which can take many minutes, the page says only "working out the tasks" | It says what the planner has learned and decided so far |
 | 12 | A page left open during an upgrade stays old and does not say so | It reloads itself, or says that it is out of date |
@@ -26,6 +25,7 @@ and whether anything needs them. They never need a terminal or the raw record to
 | What happened | Fixed by |
 | --- | --- |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |
+| A plan could not be accepted, rejected or changed, and work began before you had read it | #34 |
 | Opening an agent showed the whole goal again, and its work was a list of cut-off lines without any output | #32 |
 | The timeline was one click further away, and who is doing what could be seen in one place only | #31 |
 | Nine tabs of equal weight, two of which sounded like a chat, and the steps were one flat list | #29 |

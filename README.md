@@ -29,13 +29,14 @@ Needs Linux, Go and Docker. The first start builds the sandbox image, which take
 go run ./cmd/perpetual serve      # then open http://127.0.0.1:8421
 ```
 
-Start a goal and watch it move. Whatever you ask for, the scripted team builds the same small calculator.
+Start a goal, read the plan, and press "Start building". Before or after that, say what should be different, such as "leave out brackets".
+Whatever you ask for, the scripted team builds the same small calculator.
 Its first try at negative numbers crashes, so you can see the verifier send it back.
 
 | Where | Shows |
 | --- | --- |
-| **Chat** | Ask anything about a goal, such as "what is going on?" or "how do I use it?". The guide answers, and can run what was built. Or tell the agents what should be different: they hear it while they work, and answer |
-| **Work** | A lane for you and each agent, with an arrow for every handover. Below it the steps in stages: how far each is, and who is on it. Point at a step to follow it |
+| **Chat** | Agree on the plan, and change it while it is built. Ask anything about a goal, such as "what is going on?" or "how do I use it?". The guide answers, and can run what was built. Or tell the agents what should be different: they hear it while they work, and answer |
+| **Work** | A lane for you and each agent, with an arrow for every handover. Below it the steps in stages: how far each is, who is on it, and how the plan changed. Point at a step to follow it |
 | **Result** | |
 | Files | What was built and passed its checks |
 | Terminal | A shell in your own copy of the project, or of a step that is not finished, with commands to try |
@@ -141,7 +142,8 @@ random histories, many agents asking at once, agents that ignore signals, a kill
 - **Costs use list prices** written in the code on 2026-12-27. Your bill is the truth.
 - **With a subscription, the agent holds your login.** It can send it only to the model. Work that contains it is thrown
   away, but a login in disguise would not be recognised.
-- **Not tried with a real model yet.** Claude Code has only run against a made-up one.
+- **New, and not tried with a real model yet:** talking about the plan, and messages to an agent at work. Both are tested with
+  the real Claude Code and a made-up model. Planning and building have run with a real model.
 - **Crash recovery is tested by killing processes,** not by cutting the power.
 - **An agent that hangs keeps its task** until a time limit of 45 minutes.
 - **The page has no login.** It listens on this machine only and refuses requests from other sites.

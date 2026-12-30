@@ -86,8 +86,12 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 		if b.Web != "" && b.Looked == 0 {
 			return enc.Encode(store.Report{Type: "look", Text: lookWhy, URLs: []string{lookAt}})
 		}
+		if n := len(b.Talk); n > 0 {
+			say("Working out what that changes")
+			return enc.Encode(replan(b.Talk[n-1], b.Steps, b.Offer))
+		}
 		say("Splitting it into tasks that can each be proved")
-		return enc.Encode(store.Report{Type: "plan", Text: "Two tasks can be done side by side after the first.", About: about, Tasks: plan})
+		return enc.Encode(first)
 	case "worker":
 		w, ok := work[b.Task]
 		if fix, known := fixes[b.Task]; known && b.Finding != "" {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -398,6 +399,53 @@ func TestRestartPutsTheTaskBack(t *testing.T) {
 	eventually(t, "the goal is achieved", func() bool { return count(t, s, "goal.achieved") == 1 })
 }
 
+// The owner changes the plan while two agents are at work. Only the one whose step is dropped ends.
+func TestChangingThePlanEndsTheAgentsItConcerns(t *testing.T) {
+	s, n := open(t, t.TempDir()), 0
+	req := func() store.Request { n++; return store.Request{Source: "t", ID: fmt.Sprint(n)} }
+	step := func(key string) store.Draft {
+		return store.Draft{Key: key, Title: key, Proof: "p", Checks: []store.Command{{Name: "c", Run: "true"}}}
+	}
+	decide := func(r store.Report) { // as the planner and then the owner
+		g, err := s.Next("planner", "planner", time.Minute)
+		if err != nil || g == nil {
+			t.Fatal(g, err)
+		}
+		_, err = s.Accept(g.Run, g.Fence, r)
+		must(t, err)
+		events, err := s.Events(0, 1000)
+		must(t, err)
+		for _, e := range slices.Backward(events) {
+			if e.Type == "plan" {
+				must(t, s.AcceptPlan(req(), 1, e.ID))
+				return
+			}
+		}
+	}
+	must(t, s.DiscussGoal(req(), "g"))
+	decide(store.Report{Type: "plan", Tasks: []store.Draft{step("a"), step("b")}})
+	pids := filepath.Join(t.TempDir(), "pids")
+	team := []controller.Agent{}
+	for _, name := range []string{"worker-1", "worker-2"} {
+		team = append(team, controller.Agent{Name: name, Role: "worker", Command: []string{"/bin/bash", "-c", `read -r brief
+			[[ $brief =~ \"task\":\"([a-c])\" ]]; echo "${BASH_REMATCH[1]} $$" >>"$0"; setsid sleep 60 & wait`, pids}})
+	}
+	start(t, s, team, nil)
+	alive := func(task string) bool {
+		raw, _ := os.ReadFile(pids)
+		_, rest, ok := strings.Cut("\n"+string(raw), "\n"+task+" ")
+		pid, _ := strconv.Atoi(strings.SplitN(rest, "\n", 2)[0])
+		return ok && groupAlive(pid)
+	}
+	eventually(t, "both work", func() bool { return alive("a") && alive("b") })
+	must(t, s.Revise(req(), 1, "c instead of b"))
+	decide(store.Report{Type: "plan", Drop: []string{"step-3"}, Tasks: []store.Draft{step("c")}})
+	took := eventually(t, "the agent on b ends, and one starts on c", func() bool { return !alive("b") && alive("c") })
+	if !alive("a") || took > 5*time.Second {
+		t.Fatal("the other agent was ended as well, or it took too long: ", took)
+	}
+}
+
 // What an agent started must not outlive the harness's crash, nor a kill, even if it left the agent's process group.
 func TestLeftoversOfAnAgentAreEnded(t *testing.T) {
 	for _, how := range []string{"crash", "kill"} {
@@ -487,6 +535,30 @@ func TestThePageTakesCommandsOnlyFromItself(t *testing.T) {
 		}
 	}
 	s := open(t, home)
+	latest := func(n int) (id string) { // the n-th plan
+		eventually(t, "a plan", func() bool { return count(t, s, "plan") == n })
+		events, _ := s.Events(0, 1000)
+		for _, e := range events {
+			if e.Type == "plan" {
+				id = e.ID
+			}
+		}
+		return id
+	}
+	first := latest(1)
+	if got := send(`{"id":"2","do":"revise","goal":1,"text":"leave out brackets"}`, ours); got != 200 {
+		t.Fatal(got)
+	}
+	second := latest(2)
+	if got := send(`{"id":"3","do":"accept","goal":1,"plan":"`+first+`"}`, ours); got == 200 {
+		t.Error("a plan that was replaced could be accepted")
+	}
+	if got := send(`{"id":"4","do":"accept","goal":1,"plan":"`+second+`"}`, nil); got != 403 {
+		t.Error("another site could accept a plan:", got)
+	}
+	if got := send(`{"id":"5","do":"accept","goal":1,"plan":"`+second+`"}`, ours); got != 200 {
+		t.Fatal(got)
+	}
 	eventually(t, "the goal is achieved", func() bool { return count(t, s, "goal.achieved") == 1 })
 	if n := count(t, s, "goal.added"); n != 1 {
 		t.Fatalf("%d goals from one request sent twice", n)

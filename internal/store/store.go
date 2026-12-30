@@ -90,7 +90,8 @@ func Open(home string) (*Store, error) {
 	}
 	// Data from older versions.
 	for _, c := range [][2]string{{"goal", "head TEXT NOT NULL DEFAULT ''"}, {"task", "checks TEXT NOT NULL DEFAULT '[]'"},
-		{"task", "work TEXT NOT NULL DEFAULT ''"}, {"run", "base TEXT NOT NULL DEFAULT ''"}, {"goal", "web TEXT NOT NULL DEFAULT ''"}} {
+		{"task", "work TEXT NOT NULL DEFAULT ''"}, {"run", "base TEXT NOT NULL DEFAULT ''"}, {"goal", "web TEXT NOT NULL DEFAULT ''"},
+		{"goal", "offer TEXT NOT NULL DEFAULT ''"}, {"goal", "auto INTEGER NOT NULL DEFAULT 0"}} {
 		var have bool
 		name, _, _ := strings.Cut(c[1], " ")
 		err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, c[0], name).Scan(&have)
@@ -260,9 +261,18 @@ func (t *tx) halted() (on bool) {
 	return on
 }
 
-// AddGoal accepts a goal and its first task: working out a plan. Its planner may have public pages
-// from the sites, where "*" is any site and none means no web at all.
+// AddGoal accepts a goal and its first task: working out a plan. Work starts as soon as there is one. Its
+// planner may have public pages from the sites, where "*" is any site and none means no web at all.
 func (s *Store) AddGoal(r Request, text string, sites ...string) error {
+	return s.addGoal(r, text, true, sites)
+}
+
+// DiscussGoal does the same, but no work starts before the owner has accepted the plan.
+func (s *Store) DiscussGoal(r Request, text string, sites ...string) error {
+	return s.addGoal(r, text, false, sites)
+}
+
+func (s *Store) addGoal(r Request, text string, auto bool, sites []string) error {
 	return s.once(r, func(t *tx) (string, error) {
 		if t.halted() {
 			return "", ErrHalted
@@ -272,8 +282,8 @@ func (s *Store) AddGoal(r Request, text string, sites ...string) error {
 		}
 		var goal int64
 		web := strings.Join(sites, ",")
-		t.get(`INSERT INTO goal (text, web) VALUES (?, ?) RETURNING id`, []any{text, web}, &goal)
-		event := t.emit(Event{Type: "goal.added", Actor: "human", Recipient: "controller", Goal: goal}, body{"text": text, "web": web})
+		t.get(`INSERT INTO goal (text, web, auto) VALUES (?, ?, ?) RETURNING id`, []any{text, web, auto}, &goal)
+		event := t.emit(Event{Type: "goal.added", Actor: "human", Recipient: "controller", Goal: goal}, body{"text": text, "web": web, "auto": auto})
 		t.addTask(goal, "plan", Draft{Title: "Plan the work", Proof: "Every task has one outcome and a way to prove it"}, event, nil)
 		return event, nil
 	})
@@ -306,7 +316,7 @@ type Note struct {
 // Notes returns what the owner has said about a task since event number after.
 func (s *Store) Notes(goal, task, after int64) (notes []Note, err error) {
 	rows, err := s.db.Query(`SELECT seq, id, json_extract(body, '$.text') FROM event
-	                         WHERE seq > ? AND goal = ? AND type = 'note' AND coalesce(task, 0) IN (0, ?) ORDER BY seq`, after, goal, task)
+	                         WHERE seq > ? AND goal = ? AND (type = 'note' AND coalesce(task, 0) IN (0, ?) OR type = 'revise' AND task = ?) ORDER BY seq`, after, goal, task, task)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +405,7 @@ func (s *Store) Kill(r Request, goal int64) error {
 			if t.get(`SELECT state FROM goal WHERE id = ?`, []any{g}, &state); state != "active" {
 				continue
 			}
-			t.do(`UPDATE goal SET state = 'stopped' WHERE id = ?`, g)
+			t.do(`UPDATE goal SET state = 'stopped', offer = '' WHERE id = ?`, g)
 			t.emit(Event{Type: "goal.stopped", Actor: "controller", Recipient: "human", Goal: g, Cause: event}, body{})
 		}
 		return event, nil
@@ -427,6 +437,11 @@ type Brief struct {
 	Web     string    `json:"web,omitempty"`     // planner: the sites it may have pages from
 	Looked  int       `json:"looked,omitempty"`  // planner: how often it has asked for pages
 	Rules   string    `json:"rules"`
+
+	// For a planner that changes a plan.
+	Steps string   `json:"steps,omitempty"` // the accepted plan, and how far it is
+	Offer string   `json:"offer,omitempty"` // the last plan it proposed, if that was not accepted
+	Talk  []string `json:"talk,omitempty"`  // what it and the owner said about the plan, oldest first
 
 	// For the guide.
 	Question string   `json:"question,omitempty"`
@@ -494,6 +509,7 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 		if role == "planner" {
 			t.get(`SELECT web FROM goal WHERE id = ?`, []any{goal}, &g.Brief.Web)
 			t.get(`SELECT count(*) FROM event WHERE goal = ? AND type = 'look'`, []any{goal}, &g.Brief.Looked)
+			g.Brief.Steps, g.Brief.Offer, g.Brief.Talk = t.steps(goal), t.lastOffer(goal), t.talk(goal)
 		}
 		if role == "guide" {
 			g.Brief.Question, g.Brief.Proof = g.Brief.Proof, ""
@@ -585,7 +601,9 @@ type Report struct {
 	Failed  bool     `json:"failed,omitempty"`  // output: the command did not succeed
 	Note    string   `json:"note,omitempty"`    // heard: which note it has read. Text is its answer, or empty
 	URLs    []string `json:"urls,omitempty"`    // look: pages the planner wants to read first
-	Tasks   []Draft  `json:"tasks,omitempty"`   // plan
+	Tasks   []Draft  `json:"tasks,omitempty"`   // plan: every step, or the new and changed ones if there is a plan already
+	Drop    []string `json:"drop,omitempty"`    // plan: keys of steps that are no longer wanted
+	Asks    []Choice `json:"asks,omitempty"`    // plan: what the owner may want otherwise
 	About   *About   `json:"about,omitempty"`   // plan
 	Changed string   `json:"changed,omitempty"` // handoff
 	Patch   []byte   `json:"patch,omitempty"`   // handoff, saved: every change to the files
@@ -676,7 +694,7 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 			return nil
 		case r.Type == "heard" && (h.role == "worker" || h.role == "planner"):
 			var seq int64
-			if !t.get(`SELECT seq FROM event WHERE id = ? AND type = 'note' AND goal = ? AND coalesce(task, 0) IN (0, ?)`, []any{r.Note, h.goal, h.task}, &seq) {
+			if !t.get(`SELECT seq FROM event WHERE id = ? AND goal = ? AND (type = 'note' AND coalesce(task, 0) IN (0, ?) OR type = 'revise' AND task = ?)`, []any{r.Note, h.goal, h.task, h.task}, &seq) {
 				return fmt.Errorf("%w: there is no such note", ErrInvalid)
 			}
 			e.Recipient, e.Cause = "human", r.Note
@@ -774,38 +792,6 @@ func (s *Store) Pages(goal int64) (pages []fetch.Page, err error) {
 	return pages, rows.Err()
 }
 
-func (t *tx) plan(e Event, h holding, r Report) error {
-	if len(r.Tasks) == 0 || len(r.Tasks) > maxTasks {
-		return fmt.Errorf("%w: a plan needs 1 to %d tasks", ErrInvalid, maxTasks)
-	}
-	ids := map[string]int64{}
-	event := t.emit(e, body{"text": r.Text, "about": r.About, "tasks": r.Tasks})
-	for _, d := range r.Tasks {
-		if d.Key == "" || d.Title == "" || d.Proof == "" || ids[d.Key] != 0 {
-			return fmt.Errorf("%w: every task needs its own key, a title and a proof", ErrInvalid)
-		}
-		if len(d.Checks) == 0 || len(d.Checks) > maxChecks {
-			return fmt.Errorf("%w: %q needs 1 to %d checks", ErrInvalid, d.Key, maxChecks)
-		}
-		for _, c := range d.Checks {
-			if c.Name == "" || strings.TrimSpace(c.Run) == "" {
-				return fmt.Errorf("%w: every check of %q needs a name and a command", ErrInvalid, d.Key)
-			}
-		}
-		after := []int64{}
-		for _, key := range d.After {
-			if ids[key] == 0 { // only earlier tasks, so there can be no loops
-				return fmt.Errorf("%w: %q must come after a task listed before it, not %q", ErrInvalid, d.Key, key)
-			}
-			after = append(after, ids[key])
-		}
-		ids[d.Key] = t.addTask(h.goal, "work", d, event, after)
-	}
-	t.settle(h.task, "verified", event)
-	t.endRun(e.Run, "succeeded", "", event)
-	return t.err
-}
-
 func (t *tx) addTask(goal int64, kind string, d Draft, cause string, after []int64) (id int64) {
 	if d.Checks == nil {
 		d.Checks = []Command{}
@@ -858,12 +844,7 @@ func (t *tx) verdict(e Event, h holding, r Report) error {
 	t.do(`UPDATE goal SET head = ? WHERE id = ?`, r.Work, h.goal)
 	t.settle(h.task, "verified", event)
 	t.emit(Event{Type: "task.verified", Actor: "controller", Recipient: "human", Goal: h.goal, Task: h.task, Cause: event}, body{"head": r.Work})
-	var left int64
-	t.get(`SELECT count(*) FROM task WHERE goal = ? AND kind <> 'ask' AND state <> 'verified'`, []any{h.goal}, &left)
-	if left == 0 && t.err == nil {
-		t.do(`UPDATE goal SET state = 'achieved' WHERE id = ?`, h.goal)
-		t.emit(Event{Type: "goal.achieved", Actor: "controller", Recipient: "human", Goal: h.goal, Cause: event}, body{})
-	}
+	t.finish(h.goal, event)
 	return nil
 }
 

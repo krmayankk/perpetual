@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -394,11 +395,23 @@ func TestEventsAloneExplainTheState(t *testing.T) {
 		rng := rand.New(rand.NewSource(seed))
 		s := open(t)
 		var live []*Grant
-		for i := range 150 {
-			req := Request{"t", fmt.Sprint(i)}
-			switch n := rng.Intn(20); {
+		offer := func(goal int64) (id string) {
+			s.db.QueryRow(`SELECT offer FROM goal WHERE id = ?`, goal).Scan(&id)
+			return id
+		}
+		for i := range 200 {
+			req, goal := Request{"t", fmt.Sprint(i)}, 1+rng.Int63n(5)
+			switch n := rng.Intn(26); {
+			case n < 2 && rng.Intn(2) == 0:
+				s.DiscussGoal(req, "g")
 			case n < 2:
 				s.AddGoal(req, "g")
+			case n >= 24:
+				s.Revise(req, goal, "x")
+			case n >= 21:
+				s.AcceptPlan(req, goal, offer(goal))
+			case n == 20:
+				s.DeclinePlan(req, goal, offer(goal))
 			case n == 2 && rng.Intn(4) == 0:
 				s.Kill(req, 0)
 			case n == 3:
@@ -420,12 +433,17 @@ func TestEventsAloneExplainTheState(t *testing.T) {
 				if g.Brief.Role == "verifier" && rng.Intn(2) == 0 {
 					r = fail
 				}
+				if keys := stepID1.FindAllString(g.Brief.Steps, -1); g.Brief.Role == "planner" && len(keys) > 0 {
+					key := keys[rng.Intn(len(keys))]
+					r = []Report{{Type: "plan", Text: "only an answer"}, {Type: "plan", Drop: []string{key}},
+						{Type: "plan", Tasks: []Draft{{Key: key, Title: "changed", Proof: "p", Checks: checks}, {Key: "new", Title: "N", Proof: "p", Checks: checks, After: []string{key}}}}}[rng.Intn(3)]
+				}
 				if rng.Intn(6) == 0 {
 					r = Report{Type: "stuck", Text: "x", Need: "y"}
 				}
 				if rng.Intn(4) == 0 {
 					s.Fail(g.Run, []string{"failed", "lost"}[rng.Intn(2)], "x")
-				} else if _, err := s.Accept(g.Run, g.Fence, r); err != nil && !errors.Is(err, ErrStale) {
+				} else if _, err := s.Accept(g.Run, g.Fence, r); err != nil && !errors.Is(err, ErrStale) && !errors.Is(err, ErrInvalid) {
 					t.Fatal(seed, err)
 				}
 			}
@@ -442,6 +460,15 @@ func TestEventsAloneExplainTheState(t *testing.T) {
 			}
 			rows.Close()
 		}
+		rows, err := s.db.Query(`SELECT id, offer FROM goal`)
+		must(t, err)
+		for rows.Next() {
+			var id int64
+			var plan string
+			must(t, rows.Scan(&id, &plan))
+			want[fmt.Sprint("offer", id)] = plan
+		}
+		rows.Close()
 		events, err := s.Events(0, 1e6)
 		must(t, err)
 		got := fold(events)
@@ -453,6 +480,8 @@ func TestEventsAloneExplainTheState(t *testing.T) {
 	}
 }
 
+var stepID1 = regexp.MustCompile(`step-\d+`)
+
 // fold is the same reading of events that the page does in ui.html.
 func fold(events []Event) map[string]string {
 	st, goalOf := map[string]string{}, map[string]int64{}
@@ -461,19 +490,29 @@ func fold(events []Event) map[string]string {
 			State string `json:"state"`
 			Pass  bool   `json:"pass"`
 			Brief Brief  `json:"brief"`
+			Tasks []Draft
+			Drop  []string
 		}
 		json.Unmarshal(e.Body, &b)
 		goal, task, run := fmt.Sprint("goal", e.Goal), fmt.Sprint("task", e.Task), fmt.Sprint("run", e.Run)
 		if e.Task != 0 {
 			goalOf[task] = e.Goal
 		}
+		offer := fmt.Sprint("offer", e.Goal)
+		if e.Type == "task.added" && e.Cause == st[offer] { // it led to steps, or the planner has to think again
+			st[offer] = ""
+		}
 		switch e.Type {
 		case "goal.added":
 			st[goal] = "active"
+		case "revise", "plan.accepted", "plan.declined":
+			st[offer] = ""
+		}
+		switch e.Type {
 		case "goal.achieved":
 			st[goal] = "achieved"
 		case "goal.stopped":
-			st[goal] = "stopped"
+			st[goal], st[offer] = "stopped", ""
 			for k, g := range goalOf {
 				if g == e.Goal && st[k] != "verified" {
 					st[k] = "abandoned"
@@ -488,12 +527,19 @@ func fold(events []Event) map[string]string {
 			}
 		case "run.ended":
 			st[run] = b.State
-		case "reply", "plan", "task.verified":
+		case "plan":
+			st[task] = "verified"
+			if len(b.Tasks)+len(b.Drop) > 0 {
+				st[offer] = e.ID
+			}
+		case "reply", "task.verified":
 			st[task] = "verified"
 		case "handoff":
 			st[task] = "submitted"
-		case "task.returned", "task.blocked", "answer", "pages.saved", "task.stopped":
-			st[task] = b.State
+		case "task.returned", "task.blocked", "answer", "pages.saved", "task.stopped", "task.changed", "task.dropped", "revise":
+			if b.State != "" {
+				st[task] = b.State
+			}
 		}
 	}
 	return st

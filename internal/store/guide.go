@@ -24,7 +24,7 @@ func cut(s string, n int) string {
 }
 
 var plainly = map[string]string{"ready": "not started", "leased": "being built", "submitted": "waiting to be checked", "verifying": "being checked",
-	"verified": "done, and its checks passed", "blocked": "waiting for the owner's answer", "abandoned": "stopped"}
+	"verified": "done, and its checks passed", "blocked": "waiting for the owner's answer", "abandoned": "stopped, or dropped from the plan"}
 
 // status says how a goal is going, for an agent that must explain it.
 func (t *tx) status(goal int64) string {
@@ -34,7 +34,7 @@ func (t *tx) status(goal int64) string {
 	t.get(`SELECT state FROM goal WHERE id = ?`, []any{goal}, &state)
 	t.get(`SELECT coalesce(sum(s.micros), 0) FROM spend s JOIN run r ON r.id = s.run JOIN task k ON k.id = r.task WHERE k.goal = ?`, []any{goal}, &micros)
 	fmt.Fprintf(&b, "The goal is %s. $%.2f is used or set aside for it, at list prices.\n", state, dollars(micros))
-	if t.get(`SELECT body FROM event WHERE goal = ? AND type = 'plan' ORDER BY seq DESC LIMIT 1`, []any{goal}, &plan) {
+	if t.get(`SELECT body FROM event WHERE goal = ? AND type = 'plan' AND json_array_length(body, '$.tasks') > 0 ORDER BY seq DESC LIMIT 1`, []any{goal}, &plan) {
 		var p struct {
 			Text  string
 			About *About
@@ -47,7 +47,10 @@ func (t *tx) status(goal int64) string {
 	} else {
 		b.WriteString("\nThere is no plan yet.\n")
 	}
-	for i, id := range t.list(`SELECT id FROM task WHERE goal = ? AND kind = 'work' ORDER BY id`, goal) {
+	if t.get(`SELECT offer FROM goal WHERE id = ? AND offer <> ''`, []any{goal}, &plan) {
+		b.WriteString("(The planner's latest plan is waiting for the owner to accept it, under the chat. Until then these steps count, if there are any.)\n")
+	}
+	for i, id := range t.list(`SELECT id FROM task k WHERE goal = ? AND kind = 'work' AND NOT EXISTS (SELECT 1 FROM event WHERE task = k.id AND type = 'task.dropped') ORDER BY id`, goal) {
 		var title, state, finding string
 		var strikes int
 		t.get(`SELECT title, state, strikes, finding FROM task WHERE id = ?`, []any{id}, &title, &state, &strikes, &finding)

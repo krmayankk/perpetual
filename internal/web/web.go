@@ -111,6 +111,8 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 		var c struct {
 			ID, Do, Text  string
 			Web           string // sites the planner may have pages from
+			Auto          bool   // goal: build without an OK for the plan
+			Plan          string // accept, decline: the event that proposed it
 			Goal, Task    int64
 			Account, Name string // publish
 			Public        bool   // publish: only if it says so
@@ -125,7 +127,17 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 		var err error
 		switch c.Do {
 		case "goal":
-			err = s.AddGoal(req, c.Text, c.Web)
+			if c.Auto {
+				err = s.AddGoal(req, c.Text, c.Web)
+			} else {
+				err = s.DiscussGoal(req, c.Text, c.Web)
+			}
+		case "revise":
+			err = s.Revise(req, c.Goal, c.Text)
+		case "accept":
+			err = s.AcceptPlan(req, c.Goal, c.Plan)
+		case "decline":
+			err = s.DeclinePlan(req, c.Goal, c.Plan)
 		case "ask":
 			err = s.Ask(req, c.Goal, c.Text)
 		case "note":
