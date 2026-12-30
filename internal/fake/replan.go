@@ -14,15 +14,19 @@ var first = store.Report{Type: "plan", Text: "Two steps can be done side by side
 // What the script understands when the owner talks about the plan: the name of a step that can come or go.
 var optional = map[string]string{"bracket": "brackets", "negative": "negatives", "bad input": "errors"}
 
+func wanted(message string) (step string) {
+	for word, key := range optional {
+		if strings.Contains(strings.ToLower(message), word) {
+			step = key
+		}
+	}
+	return step
+}
+
 // replan leaves out the step that a message names, or brings it back. steps and offer are as in a brief.
 func replan(message, steps, offer string) store.Report {
 	r := store.Report{Type: "plan", About: about, Asks: first.Asks}
-	want := ""
-	for word, key := range optional {
-		if strings.Contains(strings.ToLower(message), word) {
-			want = key
-		}
-	}
+	want := wanted(message)
 	building := map[string]string{} // the names that existing steps have now
 	finished := map[string]bool{}
 	for _, m := range regexp.MustCompile(`(step-\d+) \[([^\]]+)\]: ([A-Z][a-z ]+)`).FindAllStringSubmatch(steps, -1) {

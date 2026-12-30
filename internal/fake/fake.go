@@ -61,6 +61,9 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 	switch b.Role {
 	case "guide":
 		say("Looking at how it is going")
+		if b.Route && wanted(b.Question) != "" && !strings.Contains(b.Question, "?") {
+			return enc.Encode(store.Report{Type: "reply", To: "planner", Text: "The planner has this now. You will see its changed plan here."})
+		}
 		answer := "This is the demo team, so I follow a script and cannot really understand your question. How it is going:\n\n"
 		for _, line := range strings.Split(b.Status, "\n") {
 			if step, rest, ok := strings.Cut(line, ". "); ok && len(step) < 3 {

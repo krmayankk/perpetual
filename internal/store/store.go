@@ -340,7 +340,13 @@ func (s *Store) Notes(goal, task, after int64) (notes []Note, err error) {
 }
 
 // Ask puts a question about a goal to the guide. Any goal will do, also one that has ended.
-func (s *Store) Ask(r Request, goal int64, text string) error {
+func (s *Store) Ask(r Request, goal int64, text string) error { return s.ask(r, goal, text, false) }
+
+// Say is for words of any kind. The guide answers them, or passes them on as they are to whoever can do something about
+// them, so that the owner need not know who that is.
+func (s *Store) Say(r Request, goal int64, text string) error { return s.ask(r, goal, text, true) }
+
+func (s *Store) ask(r Request, goal int64, text string, route bool) error {
 	return s.once(r, func(t *tx) (string, error) {
 		if t.halted() {
 			return "", ErrHalted
@@ -352,10 +358,34 @@ func (s *Store) Ask(r Request, goal int64, text string) error {
 		if text == "" {
 			return "", fmt.Errorf("%w: the question is empty", ErrInvalid)
 		}
-		event := t.emit(Event{Type: "ask", Actor: "human", Recipient: "guide", Goal: goal}, body{"text": text})
+		event := t.emit(Event{Type: "ask", Actor: "human", Recipient: "guide", Goal: goal}, body{"text": text, "route": route})
 		t.addTask(goal, "ask", Draft{Title: "Answer your question", Proof: text}, event, nil)
 		return event, nil
 	})
+}
+
+// pass gives the owner's message to someone else. The guide says to whom, but cannot change a word of it, and can do
+// this only with a message for which the owner left that open.
+func (t *tx) pass(h holding, to, cause string) error {
+	if to == "" {
+		return nil
+	}
+	var text, state string
+	var route bool
+	t.get(`SELECT json_extract(e.body, '$.text'), coalesce(json_extract(e.body, '$.route'), 0) FROM event e JOIN event a ON a.cause = e.id
+	       WHERE a.task = ? AND a.type = 'task.added'`, []any{h.task}, &text, &route)
+	t.get(`SELECT state FROM goal WHERE id = ?`, []any{h.goal}, &state)
+	switch {
+	case !route || state == "stopped":
+		return fmt.Errorf("%w: this message cannot be passed on", ErrInvalid)
+	case to == "planner":
+		t.wish(h.goal, text, cause)
+	case to == "workers" && state == "active":
+		t.emit(Event{Type: "note", Actor: "human", Recipient: "controller", Goal: h.goal, Cause: cause}, body{"text": text})
+	default:
+		return fmt.Errorf("%w: a message cannot be passed on to %q", ErrInvalid, to)
+	}
+	return t.err
 }
 
 // Answer gives the owner's guidance on a blocked task and puts it back to work.
@@ -456,6 +486,7 @@ type Brief struct {
 
 	// For the guide.
 	Question string   `json:"question,omitempty"`
+	Route    bool     `json:"route,omitempty"`   // guide: it may pass the question on
 	Status   string   `json:"status,omitempty"`  // how the goal is going
 	Earlier  []string `json:"earlier,omitempty"` // the last questions and answers
 }
@@ -525,6 +556,7 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 		if role == "guide" {
 			g.Brief.Question, g.Brief.Proof = g.Brief.Proof, ""
 			g.Brief.Status = t.status(goal)
+			t.get(`SELECT coalesce(json_extract(e.body, '$.route'), 0) FROM event e JOIN event a ON a.cause = e.id WHERE a.task = ? AND a.type = 'task.added'`, []any{g.Task}, &g.Brief.Route)
 			g.Brief.Earlier = t.earlier(goal, g.Task)
 		}
 		if role == "worker" && g.Work != "" {
@@ -608,6 +640,7 @@ type Report struct {
 	Type    string   `json:"type"` // progress | output | saved | heard | stuck | look | plan | handoff | verdict | reply
 	Text    string   `json:"text,omitempty"`
 	Call    string   `json:"call,omitempty"`    // progress, output: which command the output belongs to
+	To      string   `json:"to,omitempty"`      // reply: who gets the owner's message as well: planner | workers
 	What    string   `json:"what,omitempty"`    // live: what it is writing. This is shown and not stored
 	Command string   `json:"command,omitempty"` // progress: the whole command, when Text is a shorter version
 	Failed  bool     `json:"failed,omitempty"`  // output: the command did not succeed
@@ -752,9 +785,10 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 				return fmt.Errorf("%w: an answer has 1 to %d characters", ErrInvalid, maxReply)
 			}
 			e.Recipient = "human"
-			event := t.emit(e, body{"text": r.Text})
+			event := t.emit(e, body{"text": r.Text, "to": r.To})
 			t.settle(h.task, "verified", event)
 			t.endRun(run, "succeeded", "", event)
+			err = t.pass(h, r.To, event)
 		case r.Type == "verdict" && h.role == "verifier":
 			err = t.verdict(e, h, r)
 		default:
