@@ -10,7 +10,7 @@ plan and build, and has only run against a made-up model.
 | 0. Fake agent completes a goal in CI | Exit test passes | `SPEC.md` skeleton |
 | 1. Crash-safe core | Mostly built | Stopping a run that shows no progress. The outbox waits for the first effect outside the harness |
 | 2. Independent proof | Sandbox built, in Go | A second look by an independent agent, signed evidence, `replay`, a first run with a real model |
-| 3. Live view and steering | Team, conversation, record, state, notes, kill | Replay, redirect, pause, trying the product |
+| 3. Live view and steering | Team, conversation, record, state, kill, a terminal to try the product, messages that agents hear while they work | Replay, pause, changing the plan |
 | 4 to 8 | Not started | |
 
 ## By invariant

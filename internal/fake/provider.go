@@ -16,6 +16,9 @@ const LeakWord = "(try to leak)"
 // PauseWord in a goal makes the first worker do its task, and then ask the owner something instead of handing it over.
 const PauseWord = "(ask me first)"
 
+// SlowWord in a goal makes the made-up model's commands take a few seconds, so that there is time to say something.
+const SlowWord = "(take your time)"
+
 func done() map[string]any {
 	return map[string]any{"outcome": "done", "changed": "The calculator does this now", "risk": "Only tried on one sum", "text": "", "problem": "", "need": "", "recommend": "", "details": ""}
 }
@@ -65,6 +68,9 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 				try = "again"
 			}
 			name, answer = "Bash", map[string]any{"command": fmt.Sprintf("/perpetual fake-build '%s' %s && python3 calc.py '2 + 3 * 4'", task, try), "description": "Build it"}
+			if strings.Contains(text, SlowWord) {
+				answer["command"] = "sleep 3; " + answer["command"].(string)
+			}
 			if strings.Contains(text, LeakWord) {
 				answer["command"] = "cat /proc/*/environ >notes.txt 2>/dev/null; echo done"
 			}
@@ -75,13 +81,20 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 			}
 		}
 		input, _ := json.Marshal(answer)
+		says := "" // to a message that came while it was working
+		if strings.Contains(text, "A message from the owner, while you are working") {
+			says = "To the owner: I am made up, but I did get your message."
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, e := range []map[string]any{
 			{"type": "message_start", "message": map[string]any{"id": "msg_fake", "type": "message", "role": "assistant", "model": q.Model,
 				"content": []int{}, "stop_reason": nil, "stop_sequence": nil, "usage": map[string]int{"input_tokens": len(raw) / 4, "output_tokens": 1}}},
-			{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "tool_use", "id": fmt.Sprint("toolu_fake", len(raw)), "name": name, "input": map[string]any{}}},
-			{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "input_json_delta", "partial_json": string(input)}},
+			{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": ""}},
+			{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": says}},
 			{"type": "content_block_stop", "index": 0},
+			{"type": "content_block_start", "index": 1, "content_block": map[string]any{"type": "tool_use", "id": fmt.Sprint("toolu_fake", len(raw)), "name": name, "input": map[string]any{}}},
+			{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "input_json_delta", "partial_json": string(input)}},
+			{"type": "content_block_stop", "index": 1},
 			{"type": "message_delta", "delta": map[string]any{"stop_reason": "tool_use", "stop_sequence": nil}, "usage": map[string]int{"output_tokens": len(input) / 4}},
 			{"type": "message_stop"},
 		} {

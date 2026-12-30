@@ -279,8 +279,8 @@ func (s *Store) AddGoal(r Request, text string, sites ...string) error {
 	})
 }
 
-// AddNote passes guidance to every agent that starts work on the goal from now on.
-func (s *Store) AddNote(r Request, goal int64, text string) error {
+// AddNote passes guidance to the agents that work on the goal, now and later, or only on one of its tasks.
+func (s *Store) AddNote(r Request, goal, task int64, text string) error {
 	return s.once(r, func(t *tx) (string, error) {
 		var state string
 		if !t.get(`SELECT state FROM goal WHERE id = ?`, []any{goal}, &state) || state != "active" {
@@ -289,8 +289,36 @@ func (s *Store) AddNote(r Request, goal int64, text string) error {
 		if text == "" {
 			return "", fmt.Errorf("%w: the note is empty", ErrInvalid)
 		}
-		return t.emit(Event{Type: "note", Actor: "human", Recipient: "controller", Goal: goal}, body{"text": text}), nil
+		if task != 0 && !t.get(`SELECT state FROM task WHERE id = ? AND goal = ? AND kind <> 'ask' AND state NOT IN ('verified', 'abandoned')`, []any{task, goal}, &state) {
+			return "", fmt.Errorf("%w: this step is finished", ErrGone)
+		}
+		return t.emit(Event{Type: "note", Actor: "human", Recipient: "controller", Goal: goal, Task: task}, body{"text": text}), nil
 	})
+}
+
+// Note is guidance for an agent that is at work already.
+type Note struct {
+	Seq  int64  `json:"-"`
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// Notes returns what the owner has said about a task since event number after.
+func (s *Store) Notes(goal, task, after int64) (notes []Note, err error) {
+	rows, err := s.db.Query(`SELECT seq, id, json_extract(body, '$.text') FROM event
+	                         WHERE seq > ? AND goal = ? AND type = 'note' AND coalesce(task, 0) IN (0, ?) ORDER BY seq`, after, goal, task)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n Note
+		if err := rows.Scan(&n.Seq, &n.ID, &n.Text); err != nil {
+			return nil, err
+		}
+		notes = append(notes, n)
+	}
+	return notes, rows.Err()
 }
 
 // Ask puts a question about a goal to the guide. Any goal will do, also one that has ended.
@@ -412,6 +440,7 @@ type Grant struct {
 	Brief                  Brief
 	Head                   string // the commit that holds all verified work, or ""
 	Work                   string // the commit last handed over for this task, or ""
+	Noted                  int64  // the newest event when it was given out: later notes are not in the brief
 }
 
 // What each role picks up, and the state that shows it has. A task is ready when all it builds
@@ -477,12 +506,13 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 		if role == "verifier" {
 			g.Brief.Finding = "" // judge the work, not its history
 		}
-		for _, id := range t.list(`SELECT seq FROM event WHERE goal = ? AND (type = 'note' OR type = 'answer' AND task = ?)
-		                            ORDER BY seq`, goal, g.Task) {
+		for _, id := range t.list(`SELECT seq FROM event WHERE goal = ? AND (type = 'note' AND coalesce(task, 0) IN (0, ?) OR type = 'answer' AND task = ?)
+		                            ORDER BY seq`, goal, g.Task, g.Task) {
 			var note string
 			t.get(`SELECT json_extract(body, '$.text') FROM event WHERE seq = ?`, []any{id}, &note)
 			g.Brief.Notes = append(g.Brief.Notes, note)
 		}
+		t.get(`SELECT max(seq) FROM event`, nil, &g.Noted)
 		t.get(`INSERT INTO lease VALUES (?, NULL, 1, 0)
 		       ON CONFLICT (task) DO UPDATE SET fence = fence + 1 RETURNING fence`, []any{g.Task}, &g.Fence)
 		t.get(`SELECT coalesce(max(id), 0) + 1 FROM run`, nil, &g.Run)
@@ -548,8 +578,9 @@ func (t *tx) held(run, fence int64) (h holding, err error) {
 
 // Report is one message from an agent. It is untrusted: the role decides what it may contain.
 type Report struct {
-	Type    string   `json:"type"` // progress | saved | stuck | look | plan | handoff | verdict | reply
+	Type    string   `json:"type"` // progress | saved | heard | stuck | look | plan | handoff | verdict | reply
 	Text    string   `json:"text,omitempty"`
+	Note    string   `json:"note,omitempty"`    // heard: which note it has read. Text is its answer, or empty
 	URLs    []string `json:"urls,omitempty"`    // look: pages the planner wants to read first
 	Tasks   []Draft  `json:"tasks,omitempty"`   // plan
 	About   *About   `json:"about,omitempty"`   // plan
@@ -628,6 +659,14 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 		switch {
 		case r.Type == "progress":
 			t.emit(e, body{"text": r.Text})
+			return nil
+		case r.Type == "heard" && (h.role == "worker" || h.role == "planner"):
+			var seq int64
+			if !t.get(`SELECT seq FROM event WHERE id = ? AND type = 'note' AND goal = ? AND coalesce(task, 0) IN (0, ?)`, []any{r.Note, h.goal, h.task}, &seq) {
+				return fmt.Errorf("%w: there is no such note", ErrInvalid)
+			}
+			e.Recipient, e.Cause = "human", r.Note
+			t.emit(e, body{"text": cut(r.Text, 500)})
 			return nil
 		case r.Type == "saved" && h.role == "worker":
 			// Unfinished. Nobody checks it, but if this run is cut off, the next one starts from it.

@@ -262,6 +262,9 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 	stop := make(chan struct{})
 	defer close(stop)
 	go c.renew(g, p, stop)
+	if a.Role == "worker" || a.Role == "planner" {
+		go c.tell(g, stdin, stop)
+	}
 	late := time.AfterFunc(c.MaxRun, func() {
 		c.Store.Fail(g.Run, "failed", fmt.Sprintf("it ran longer than %s", c.MaxRun))
 		p.kill()
@@ -507,6 +510,31 @@ func (c *Controller) pack(g *store.Grant, f *files) error {
 	}
 	f.pack = filepath.Join(packs, fmt.Sprint(g.Run))
 	return c.Projects.Pack(g.Goal, f.commit, f.pack)
+}
+
+// tell passes on what the owner says while the agent is at work. An agent that does not listen holds up
+// nobody but this: writing to it ends when it does.
+func (c *Controller) tell(g *store.Grant, to io.Writer, stop chan struct{}) {
+	t := time.NewTicker(c.Tick)
+	defer t.Stop()
+	last := g.Noted
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+		notes, err := c.Store.Notes(g.Goal, g.Task, last)
+		if err != nil {
+			log.Print("controller: ", err)
+		}
+		for _, n := range notes {
+			if json.NewEncoder(to).Encode(n) != nil {
+				return
+			}
+			last = n.Seq
+		}
+	}
 }
 
 func (c *Controller) renew(g *store.Grant, p *process, stop chan struct{}) {

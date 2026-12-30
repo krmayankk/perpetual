@@ -94,13 +94,17 @@
   <h2>Asking a question</h2>
   <p>You can ask about a goal at any time, also after it has ended. The guide answers. It is an agent like the others, with one difference: nothing it says changes the work.</p>
   <figure id="fig-chat"></figure>
+  <h3>Telling an agent something while it works</h3>
+  <figure id="fig-steer"></figure>
+  <p>What you say is one event, addressed to everyone on the goal or to one step. An agent is never interrupted: it reads the message between two commands, says in one sentence what it will do about it, and carries on in the same run, so nothing it knows is lost. "Has read this" is a receipt from the program that runs the agent, not a promise by the model that it will obey. Its work is still judged by the checks from the plan, which a message cannot change. If it cannot follow you and pass them as well, it stops and asks.</p>
+  <p>A message that arrives in the last moment is read before the work is handed over. If the agent dies, the next one finds it in its brief.</p>
   <h3>Why a question is a task</h3>
   <p>We could have let the page call a model directly. As a task, a question gets what every task has: a sandbox, the spending limit, the stop button, a place in the record, and a second try after a crash. It never holds up the goal, because only the plan and its steps count towards finishing.</p>
   <h3>What the guide knows</h3>
   <p>The state of every step, the last things the working agents said, your last questions, and the files that passed their checks. It gets a copy of those files, so it can run the program and show you what really came out. The copy is thrown away.</p>
   <h3>What it does not do</h3>
   <ul>
-    <li>It cannot change the plan, the files or the limit. To tell the agents something, press "Tell the team".</li>
+    <li>It cannot change the plan, the files or the limit. To tell the agents something, choose them instead of the guide, next to "To".</li>
     <li>It sees the state from when it starts to answer, and does not follow along after that.</li>
     <li>It is a model, so it can be wrong. What decides that a step is done is still the checks.</li>
   </ul>
@@ -275,6 +279,8 @@
     <tr><td>22</td><td>A report of how a goal was built, counted from the record, on the page and in what you publish</td></tr>
     <tr><td>24</td><td>A list of projects with short names, that can be made wider or hidden</td></tr>
     <tr><td>25</td><td>A terminal on the page, in your own copy of the files and in a sandbox</td></tr>
+    <tr><td>27</td><td>Hidden tabs let go of their connections, and the terminal says when a command is still running</td></tr>
+    <tr><td>28</td><td>Agents hear you while they work, and answer</td></tr>
   </table></div>
   <p><b>Not built yet:</b> signed evidence and deploying. Unless you choose Claude Code, the agents follow a script. What they build is real, and so are the checks. <code>PLAN.md</code> has the full design.</p>
 </section>
@@ -339,7 +345,7 @@ figure("fig-whole", "The parts, and what passes between them.", 860, 366, [
   edge("read", "M190 257 H341", [350, 257, "r"], [268, 247, "reads and records"]),
   edge("brief", "M105 294 V318 H740 V303", [740, 294, "u"], [430, 312, "a brief"]), edge("report", "M790 294 V348 H70 V303", [70, 294, "u"], [430, 342, "reports"]),
 ], [["you ask page", "You ask for something: set a goal, answer a question, or stop."], ["page save store", "The page writes the request into the store. It decides nothing itself."],
-  ["ctl read store", "The controller sees there is work to do."], ["ctl brief agent", "It starts an agent and gives it one brief: everything that agent will ever know."],
+  ["ctl read store", "The controller sees there is work to do."], ["ctl brief agent", "It starts an agent and gives it one brief: everything that agent knows, apart from what you tell it while it works."],
   ["agent report ctl", "The agent reports back. The controller decides whether the report counts, and records it."], ["store events page see you", "Each recorded event appears on your page as it happens."]]);
 
 figure("fig-loop", "One round takes a moment, then it starts again.", 880, 400, [
@@ -379,6 +385,10 @@ sequence("fig-chat", "A question and its answer.", ["You", "Store", "Guide"], [
   [0, 1, "How do I use it?", "You ask in the chat. The question is recorded, and becomes a small task."], [1, 2, "the question, how it is going, the files", "The guide gets the state of every step and a copy of the work that passed its checks."],
   [2, 2, "runs the program in its sandbox", "It tries what you asked about, with the spending limit and stop button in force."], [2, 1, "the answer", "It can only hand in an answer. Anything else from it is refused."], [1, 0, "the answer, with real output", "It appears under your question. The other agents never stopped working.", "reply"]]);
 
+sequence("fig-steer", "A message to an agent that is busy.", ["You", "Store", "Controller", "Worker"], [
+  [0, 1, "a message for step 3", "You say something. It is recorded first, like everything else."], [2, 1, "anything new for step 3?", "The controller keeps asking on behalf of every agent that is at work."],
+  [2, 3, "your message", "It writes the message to the worker, which is in the middle of a command."], [3, 3, "finishes its command", "Nothing is interrupted. The model sees the message together with the result of that command."],
+  [3, 1, "has read it, and its answer", "First a receipt, then one sentence on what it will do. You see both under your message.", "reply"]]);
 sequence("fig-stuck", "Asking is a good result.", ["Agent", "Controller", "You"], [
   [0, 1, "I'm stuck, and here is what I need", "The agent cannot finish within the rules, and says so."], [1, 1, "the task waits, the rest carries on", "Only this task stops."], [1, 2, "the question", "A button at the top of your page starts to pulse. It opens when you want it to."],
   [2, 1, "your answer", "You answer in your own words."], [1, 0, "the task again, with your answer", "The next agent to take it reads your answer in its brief."]]);
