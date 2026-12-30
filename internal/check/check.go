@@ -23,8 +23,9 @@ import (
 	"github.com/krmayankk/perpetual/internal/store"
 )
 
-// Limit is how long one check may take.
-var Limit = 2 * time.Minute
+// Limit is how long one check may take. It only ends what hangs. Good work must not fail because the tests of a project
+// have grown, or because the machine is busy.
+var Limit = 10 * time.Minute
 
 // They do not depend on each other, so a few run side by side.
 const atOnce = 4
