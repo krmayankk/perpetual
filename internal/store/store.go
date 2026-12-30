@@ -19,7 +19,8 @@ import (
 
 	"github.com/krmayankk/perpetual/internal/fetch"
 	"github.com/krmayankk/perpetual/internal/project"
-	_ "modernc.org/sqlite" // pure Go, so the harness stays one static binary
+	"modernc.org/sqlite" // pure Go, so the harness stays one static binary
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 //go:embed schema.sql
@@ -85,7 +86,13 @@ func Open(home string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	// The first to open new data switches it to WAL, and SQLite does not make others wait for that, whatever the timeout.
+	_, err = db.Exec(schema)
+	for busy, end := (*sqlite.Error)(nil), time.Now().Add(10*time.Second); errors.As(err, &busy) && busy.Code()&0xff == sqlite3.SQLITE_BUSY && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+		_, err = db.Exec(schema)
+	}
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
