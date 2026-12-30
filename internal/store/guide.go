@@ -24,7 +24,7 @@ func cut(s string, n int) string {
 }
 
 var plainly = map[string]string{"ready": "not started", "leased": "being built", "submitted": "waiting to be checked", "verifying": "being checked",
-	"verified": "done, and its checks passed", "blocked": "waiting for the owner's answer", "abandoned": "stopped"}
+	"verified": "done, and its checks passed", "blocked": "waiting for the owner's answer", "abandoned": "stopped, or dropped from the plan"}
 
 // status says how a goal is going, for an agent that must explain it.
 func (t *tx) status(goal int64) string {
@@ -46,6 +46,9 @@ func (t *tx) status(goal int64) string {
 		fmt.Fprintf(&b, "\nThe planner's reasons: %s\n\nSteps:\n", p.Text)
 	} else {
 		b.WriteString("\nThere is no plan yet.\n")
+	}
+	if t.get(`SELECT offer FROM goal WHERE id = ? AND offer <> ''`, []any{goal}, &plan) {
+		b.WriteString("(The planner's latest plan is waiting for the owner to accept it, under the chat. Until then these steps count, if there are any.)\n")
 	}
 	for i, id := range t.list(`SELECT id FROM task WHERE goal = ? AND kind = 'work' ORDER BY id`, goal) {
 		var title, state, finding string

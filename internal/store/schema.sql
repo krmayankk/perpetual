@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS goal (
   text  TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'active',
   head  TEXT NOT NULL DEFAULT '',     -- the commit that holds all verified work
-  web   TEXT NOT NULL DEFAULT ''      -- sites its planner may have pages from: '' is none, '*' is any
+  web   TEXT NOT NULL DEFAULT '',     -- sites its planner may have pages from: '' is none, '*' is any
+  offer TEXT NOT NULL DEFAULT '',     -- the event with a plan that waits for the owner's OK
+  auto  INTEGER NOT NULL DEFAULT 0    -- plans need no OK
 );
 CREATE TABLE IF NOT EXISTS task (
   id       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -106,6 +108,7 @@ INSERT OR IGNORE INTO legal VALUES
   ('task', 'verifying', 'ready'),  ('task', 'verifying', 'blocked'),
   ('task', 'ready', 'abandoned'),  ('task', 'leased', 'abandoned'), ('task', 'submitted', 'abandoned'),
   ('task', 'verifying', 'abandoned'), ('task', 'blocked', 'abandoned'),
+  ('task', 'submitted', 'ready'),   -- the plan changed
   ('task', 'blocked', 'ready'),    ('task', 'blocked', 'submitted'), -- the owner answered
   ('run', 'running', 'succeeded'), ('run', 'running', 'failed'),
   ('run', 'running', 'cancelled'), ('run', 'running', 'lost'), ('run', 'running', 'stuck');
