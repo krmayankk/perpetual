@@ -18,6 +18,9 @@ import (
 	"github.com/krmayankk/perpetual/internal/store"
 )
 
+// FaultWord in a goal makes the first worker find something that is wrong, but not part of its step.
+const FaultWord = "(find a fault)"
+
 // StuckWord in a goal makes the script stop and ask for help on one task, to show what that looks like.
 const StuckWord = "(get stuck)"
 
@@ -144,7 +147,11 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 		enc.Encode(store.Report{Type: "progress", Text: "Running: " + try, Call: "try", Command: try})
 		tried, err := exec.Command("bash", "-c", try).CombinedOutput()
 		enc.Encode(store.Report{Type: "output", Call: "try", Text: string(tried), Failed: err != nil})
-		return enc.Encode(store.Report{Type: "handoff", Changed: w.changed, Risk: w.risk, Patch: patch})
+		fault := ""
+		if strings.Contains(b.Goal, FaultWord) && b.Task == plan[0].Title {
+			fault = "Very long sums are cut off after 10,000 characters."
+		}
+		return enc.Encode(store.Report{Type: "handoff", Changed: w.changed, Risk: w.risk, Fault: fault, Patch: patch})
 	}
 	return fmt.Errorf("unknown role %q", b.Role)
 }
