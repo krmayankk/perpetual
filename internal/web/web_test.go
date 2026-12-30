@@ -283,3 +283,26 @@ func TestAStreamCarriesOnWhereThePageWas(t *testing.T) {
 		}
 	}
 }
+
+// What an agent is writing right now reaches the page, but not the record.
+func TestThePageSeesWhatIsBeingWritten(t *testing.T) {
+	s := history(t)
+	before, _ := s.Events(0, 1e6)
+	s.Live.Show(7, "Writing a file", "a\nb")
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	time.AfterFunc(200*time.Millisecond, func() { s.Live.Show(7, "", "ok") })
+	w := httptest.NewRecorder()
+	Handler(s, nil, 8421).ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:8421/events", nil))
+	got := w.Body.String()
+	for _, want := range []string{`event: now
+data: {"run":7,"what":"Writing a file","text":"a\nb"}`, `event: now
+data: {"run":7,"what":"","text":"ok"}`} {
+		if strings.Count(got, strings.ReplaceAll(want, `\ndata`, "\ndata")) != 1 {
+			t.Errorf("%s is not there exactly once", want)
+		}
+	}
+	if after, _ := s.Events(0, 1e6); len(after) != len(before) {
+		t.Error("it was stored")
+	}
+}

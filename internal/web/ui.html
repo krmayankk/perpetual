@@ -723,8 +723,18 @@ function watch(r) {
     else if (e.type === "heard") put("you", b.text ? `${name(e.actor)}: ${b.text}` : "(it has read this)");
     else if (/^(handoff|stuck|verdict|plan|reply)$/.test(e.type)) put("end " + tone(e), words(e));
   }
-  if (r.state === "running") box.append(el("pre", "did", "", "Working", el("span", "cursor", " ▍")));
+  if (r.state === "running") { const n = el("pre", "did", "", el("span"), el("span", "cursor", " ▍")); n.id = "now"; n.dataset.run = r.id; box.append(n); fillNow(n); }
   return box;
+}
+// What an agent is writing, or its command is printing, before it is complete. It is not in the record.
+const nowOf = new Map;
+function fillNow(n) {
+  const m = nowOf.get(+n.dataset.run); n.className = m && !m.what ? "out" : "did";
+  n.firstChild.textContent = !m ? "Working" : !m.what ? m.text.trimEnd() : `${m.what}\n${m.text}`;
+}
+function moment(m) {
+  nowOf.set(m.run, m); const n = $("now"); if (!n || +n.dataset.run !== m.run) return;
+  const log = n.parentNode, end = log.scrollHeight - log.scrollTop - log.clientHeight < 40; fillNow(n); if (end) log.scrollTop = log.scrollHeight; // unless you scrolled up to read
 }
 // One box for all of them, so that what you are typing survives a redraw.
 const tellIt = el("form", "row"), tellText = el("input"), tellNote = el("span", "small bad"); tellText.type = "text"; tellText.placeholder = "Tell it what should be different"; tellText.setAttribute("aria-label", "Message to this agent");
@@ -1015,8 +1025,9 @@ $("kill").onclick = () => send({do: halted ? "release" : "kill"});
 let due = false;
 const redraw = () => { if (!due) { due = true; setTimeout(() => { due = false; draw(); }, 30); } };
 follow("/events", {
+  now(m) { moment(JSON.parse(m.data)); },
   team(m) { team = JSON.parse(m.data); for (const a of team) roleOf[a.name] = a.role; redraw(); },
-  message(m) { const e = JSON.parse(m.data); if (byID[e.id]) return; apply(e); redraw(); },    // seen before a reconnect
+  message(m) { const e = JSON.parse(m.data); if (byID[e.id]) return; if (!/^(saved|heard|model\.called|note)$/.test(e.type)) nowOf.delete(e.run); apply(e); redraw(); },    // seen before a reconnect
 }, () => { $("banner").textContent = "Lost contact with the harness. Trying again. To stop it, run: perpetual kill"; });
 setInterval(() => {
   const live = [...runs.values()].some(r => r.state === "running") || asks.size;

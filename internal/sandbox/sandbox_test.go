@@ -1,10 +1,12 @@
 package sandbox_test
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -356,12 +358,34 @@ func TestAWorkerHearsTheOwnerWhileItWorks(t *testing.T) {
 	home := t.TempDir()
 	s := open(t, home)
 	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "Build a calculator "+fake.SlowWord))
-	harness(t, home, "5ms", "--agents", "claude", "--provider", "fake", "--budget", "20")
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	port := fmt.Sprint(free.Addr().(*net.TCPAddr).Port)
+	free.Close()
+	harness(t, home, "5ms", "--agents", "claude", "--provider", "fake", "--budget", "20", "--port", port)
+	seen := make(chan string, 1000) // what the page is sent before it is complete
+	go func() {
+		for {
+			if page, err := http.Get("http://127.0.0.1:" + port + "/events"); err == nil {
+				defer page.Body.Close()
+				for lines := bufio.NewReader(page.Body); ; {
+					line, err := lines.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if strings.HasPrefix(line, `data: {"run":`) {
+						seen <- line
+					}
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
 	var run, task int64
 	eventually(t, "a worker runs something", time.Minute, func() bool {
 		events, _ := s.Events(0, 1e6)
 		for _, e := range events {
-			if e.Type == "progress" && strings.Contains(string(e.Body), "sleep 3") {
+			if e.Type == "progress" && strings.Contains(string(e.Body), "sleep 1") {
 				run, task = e.Run, e.Task
 				return true
 			}
@@ -390,6 +414,16 @@ func TestAWorkerHearsTheOwnerWhileItWorks(t *testing.T) {
 	// What a command prints is shown, but not its login, and printing it by accident does not cost the work.
 	if !strings.Contains(printed, "[login]") || !strings.Contains(printed, "14") || strings.Contains(printed, "canary") {
 		t.Errorf("the output is %q", printed)
+	}
+	// The first part was on the page before the last was printed.
+	early, all := false, ""
+	for len(seen) > 0 {
+		line := <-seen
+		all += line
+		early = early || strings.Contains(line, "part 1 of 3") && !strings.Contains(line, "part 3 of 3") && !strings.Contains(line, "Writing")
+	}
+	if !early || strings.Contains(all, "canary") {
+		t.Errorf("while it ran, the page was sent %q", all)
 	}
 }
 

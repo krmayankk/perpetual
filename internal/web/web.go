@@ -204,7 +204,7 @@ func stream(w http.ResponseWriter, r *http.Request, s *store.Store, team []contr
 	names, _ := json.Marshal(team)
 	fmt.Fprintf(w, "event: team\ndata: %s\n\n", names)
 	flush := http.NewResponseController(w)
-	beat := time.Now()
+	beat, shown := time.Now(), map[int64]int{}
 	for {
 		events, err := s.Events(last, 500)
 		if err != nil {
@@ -214,6 +214,13 @@ func stream(w http.ResponseWriter, r *http.Request, s *store.Store, team []contr
 			raw, _ := json.Marshal(e)
 			fmt.Fprintf(w, "id: %d\ndata: %s\n\n", e.Seq, raw)
 			last = e.Seq
+		}
+		for run, m := range s.Live.Now() {
+			if shown[run] != m.N && len(events) < 500 {
+				raw, _ := json.Marshal(m)
+				fmt.Fprintf(w, "event: now\ndata: %s\n\n", raw)
+				shown[run] = m.N
+			}
 		}
 		if time.Since(beat) > 15*time.Second {
 			fmt.Fprint(w, ": still here\n\n")

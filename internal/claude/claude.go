@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -160,7 +161,9 @@ func Run(in io.Reader, out io.Writer, model string) error {
 	enc := json.NewEncoder(out)
 	login := os.Getenv(Login)
 	send := func(r store.Report) error {
-		if login != "" { // a command may print its environment, which is no reason to throw the work away
+		if r.Type == "live" {
+			r.Text = store.Tail(without(login, r.Text), store.MaxLive)
+		} else if login != "" { // a command may print its environment, which is no reason to throw the work away
 			r.Text, r.Command = strings.ReplaceAll(r.Text, login, "[login]"), strings.ReplaceAll(r.Command, login, "[login]")
 		}
 		mu.Lock()
@@ -173,7 +176,7 @@ func Run(in io.Reader, out io.Writer, model string) error {
 		stop = files.Save(project.SaveEvery, func(patch []byte) { send(store.Report{Type: "saved", Patch: patch}) })
 	}
 	// Its own permission questions are off, because nobody is there to answer. The sandbox is what holds it.
-	cmd := exec.Command(Program, "-p", "--input-format", "stream-json", "--replay-user-messages", "--output-format", "stream-json", "--verbose", "--model", model, "--dangerously-skip-permissions",
+	cmd := exec.Command(Program, "-p", "--input-format", "stream-json", "--replay-user-messages", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--model", model, "--dangerously-skip-permissions",
 		"--system-prompt", role.system+"\n"+b.Rules, "--json-schema", role.shape, "--tools", role.tools, "--strict-mcp-config",
 		"--setting-sources", "", "--disable-slash-commands", "--no-session-persistence")
 	cmd.Env = append(os.Environ(), "ANTHROPIC_BASE_URL="+sandbox.Out, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=32000")
@@ -332,6 +335,9 @@ func middle(s string) string {
 	return fmt.Sprintf("%s\n… %d characters left out …\n%s", string(r[:first]), len(r)-first-last, string(r[len(r)-last:]))
 }
 
+// Where Claude Code keeps the output of its commands.
+var outputs = filepath.Join(os.TempDir(), "claude-*", "*", "*", "tasks", "*.output")
+
 // Translate reads what Claude Code prints, passes on what it says, runs and has heard, and returns its result.
 // A note leads to two reports: one when it has been read, and one with the answer.
 //
@@ -343,6 +349,10 @@ func Translate(stream io.Reader, send func(store.Report), finish func()) (store.
 	last := "" // the newest note that has no answer yet
 	heard := func(note, text string) { send(store.Report{Type: "heard", Note: note, Text: text}) }
 	shown := map[string]bool{} // the calls whose output is worth showing
+	now := newLive(outputs, func(what, text string) { send(store.Report{Type: "live", What: what, Text: text}) })
+	over := make(chan struct{})
+	defer close(over)
+	go now.follow(over)
 	for {
 		line, err := lines.ReadBytes('\n')
 		var e struct {
@@ -353,9 +363,12 @@ func Translate(stream io.Reader, send func(store.Report), finish func()) (store.
 			Errors                []string
 			Message               struct{ Content json.RawMessage }
 			Output                *output `json:"structured_output"`
+			Event                 piece
 		}
 		if json.Unmarshal(line, &e) == nil {
 			switch e.Type {
+			case "stream_event":
+				now.wrote(e.Event)
 			case "user":
 				if id, ok := strings.CutPrefix(e.UUID, noteUUID); ok && e.IsReplay {
 					last = "e_" + strings.ReplaceAll(id, "-", "")
@@ -370,6 +383,7 @@ func Translate(stream io.Reader, send func(store.Report), finish func()) (store.
 				json.Unmarshal(e.Message.Content, &blocks) // a note is plain text, and has none
 				for _, b := range blocks {
 					if b.Type == "tool_result" && shown[b.ID] {
+						now.ended(b.ID)
 						send(store.Report{Type: "output", Call: b.ID, Text: middle(plain(b.Content)), Failed: b.Failed})
 					}
 				}
@@ -386,6 +400,7 @@ func Translate(stream io.Reader, send func(store.Report), finish func()) (store.
 						text = doing(b.Name, b.Input)
 						if c, _ := b.Input["command"].(string); b.Name == "Bash" {
 							r.Call, r.Command, shown[b.ID] = b.ID, middle(c), true
+							now.started(b.ID)
 						}
 					}
 					if _, answer, ok := strings.Cut(text, toOwner); ok && last != "" {
