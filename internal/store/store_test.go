@@ -776,3 +776,32 @@ func TestANoteReachesOnlyWhomItIsFor(t *testing.T) {
 		t.Error("a stopped goal:", err)
 	}
 }
+
+// Running out of time says nothing about the work, so it is not a failure. But it does not go on for ever by itself.
+func TestATaskThatNeedsMoreTimeCarriesOnAndThenAsksPlainly(t *testing.T) {
+	s := planned(t)
+	why := ErrLate.Error() + ": an agent may work for 45 minutes at a time"
+	for round := range 2 {
+		for i := range maxStrikes {
+			g := next(t, s, "worker")
+			if g.Brief.Attempt != 1 {
+				t.Errorf("round %d, run %d: it counted as attempt %d", round, i, g.Brief.Attempt)
+			}
+			must(t, s.Fail(g.Run, "failed", why))
+		}
+		if g, _ := s.Next("worker-1", "worker", time.Minute); g != nil {
+			t.Fatal("it went on without asking")
+		}
+		events, _ := s.Events(0, 1000)
+		last := events[len(events)-1]
+		for _, want := range []string{"needs more time", "No check has failed", KeepGoing} {
+			if last.Type != "task.blocked" || !strings.Contains(string(last.Body), want) {
+				t.Errorf("%s does not say %q: %s", last.Type, want, last.Body)
+			}
+		}
+		must(t, s.Answer(Request{"t", fmt.Sprint("a", round)}, last.Task, KeepGoing))
+	}
+	if g := next(t, s, "worker"); !strings.Contains(strings.Join(g.Brief.Notes, "\n"), KeepGoing) {
+		t.Errorf("the next worker does not know: %+v", g.Brief)
+	}
+}

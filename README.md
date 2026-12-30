@@ -145,7 +145,7 @@ random histories, many agents asking at once, agents that ignore signals, a kill
 - **New, and not tried with a real model yet:** talking about the plan, and messages to an agent at work. Both are tested with
   the real Claude Code and a made-up model. Planning and building have run with a real model.
 - **Crash recovery is tested by killing processes,** not by cutting the power.
-- **An agent that hangs keeps its task** until a time limit of 45 minutes.
+- **An agent that hangs keeps its task** until a time limit of 45 minutes. Then a new one takes over, and after three in a row you are asked.
 - **The page has no login.** It listens on this machine only and refuses requests from other sites.
 
 ## Checks

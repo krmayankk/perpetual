@@ -290,6 +290,7 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 	if err := c.Store.Attach(g, pid); err != nil {
 		return
 	}
+	g.Brief.Until = time.Now().Add(c.MaxRun).UTC().Format("15:04 UTC")
 	if err := json.NewEncoder(stdin).Encode(g.Brief); err != nil {
 		c.Store.Fail(g.Run, "failed", "it closed before reading its brief")
 		return
@@ -301,7 +302,7 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 		go c.tell(g, stdin, stop)
 	}
 	late := time.AfterFunc(c.MaxRun, func() {
-		c.Store.Fail(g.Run, "failed", fmt.Sprintf("it ran longer than %s", c.MaxRun))
+		c.Store.Fail(g.Run, "failed", fmt.Sprintf("%s: an agent may work for %v minutes at a time", store.ErrLate, c.MaxRun.Minutes()))
 		p.kill()
 	})
 	defer late.Stop()
