@@ -28,6 +28,7 @@ and whether anything needs them. They never need a terminal or the raw record to
 | What happened | Fixed by |
 | --- | --- |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |
+| The timeline was one click further away, and who is doing what could be seen in one place only | #31 |
 | Nine tabs of equal weight, two of which sounded like a chat, and the steps were one flat list | #29 |
 | "Plan the work" looked like the plan, but showed the goal | #29 |
 | Agents that were working did not hear "Tell the team", and nobody replied | #28 |
