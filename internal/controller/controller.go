@@ -318,6 +318,7 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 
 // listen applies reports until the result arrives. It returns why the run failed, or "".
 func (c *Controller) listen(ctx context.Context, g *store.Grant, f *files, out io.Reader) string {
+	defer c.Store.Live.Clear(g.Run)
 	lines := bufio.NewScanner(out)
 	lines.Buffer(nil, 32<<20)
 	for lines.Scan() {
@@ -327,6 +328,13 @@ func (c *Controller) listen(ctx context.Context, g *store.Grant, f *files, out i
 		}
 		if f.leaks(lines.Bytes()) {
 			return leaked
+		}
+		if r.Type == "live" {
+			c.Store.Live.Show(g.Run, r.What, r.Text)
+			continue
+		}
+		if r.Type != "saved" && r.Type != "heard" { // before it is in the record, so that a page never sees the piece after the whole
+			c.Store.Live.Clear(g.Run)
 		}
 		if r.Type == "saved" {
 			if ok, err := c.save(g, f, &r); err != nil {
