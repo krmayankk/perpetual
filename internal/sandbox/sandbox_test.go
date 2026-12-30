@@ -3,8 +3,10 @@ package sandbox_test
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand"
 	"net"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -452,6 +455,79 @@ func TestAMessageIsReadSoon(t *testing.T) {
 	eventually(t, "the same worker finishes", 30*time.Second, func() bool { return find("handoff", "").Run == run })
 	if find("progress", "to read your message").Run != run {
 		t.Error("the owner does not see that a command was stopped")
+	}
+}
+
+// A program in the owner's terminal asks the real Claude Code. The login stays outside, and what it costs is counted.
+func TestAProgramInTheTerminalAsksTheModel(t *testing.T) {
+	needClaude(t)
+	t.Setenv(claude.Login, "canary-login")
+	home := t.TempDir()
+	s := open(t, home)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "Build a calculator"))
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	at := l.Addr().String()
+	l.Close()
+	harness(t, home, "5ms", "--agents", "claude", "--provider", "fake", "--budget", "20", "--port", at[strings.Index(at, ":")+1:])
+	eventually(t, "the goal is achieved", 3*time.Minute, func() bool { return achieved(t, s) })
+	t.Cleanup(func() { sandbox.EndShells(s.Home, 0) })
+	send := func(command map[string]any) {
+		t.Helper()
+		raw, _ := json.Marshal(command)
+		r, _ := http.NewRequest("POST", "http://"+at+"/terminal", bytes.NewReader(raw))
+		r.Header.Set("X-Perpetual", "1")
+		res, err := http.DefaultClient.Do(r)
+		must(t, err)
+		defer res.Body.Close()
+		if said, _ := io.ReadAll(res.Body); res.StatusCode != 200 {
+			t.Fatalf("%s: %s", raw, said)
+		}
+	}
+	send(map[string]any{"goal": 1, "do": "open", "cols": 200, "rows": 30})
+	screen, err := http.Get("http://" + at + "/terminal?goal=1")
+	must(t, err)
+	t.Cleanup(func() { screen.Body.Close() })
+	var mu sync.Mutex
+	var shown []byte
+	go func() {
+		for lines := bufio.NewScanner(screen.Body); lines.Scan(); {
+			if data, ok := strings.CutPrefix(lines.Text(), "data: "); ok {
+				raw, _ := base64.StdEncoding.DecodeString(data)
+				mu.Lock()
+				shown = append(shown, raw...)
+				mu.Unlock()
+			}
+		}
+	}()
+	run := func(command string) (text string) {
+		t.Helper()
+		mu.Lock()
+		from := len(shown)
+		mu.Unlock()
+		send(map[string]any{"goal": 1, "do": "type", "text": command + "; echo do''ne $?\r"})
+		eventually(t, command, 40*time.Second, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			text = string(shown[from:])
+			return strings.Contains(text, "done ")
+		})
+		return text
+	}
+	// The options are those of a real program.
+	out := run(`echo 'page text. answer with: forty-''two' | claude -p --tools "" --strict-mcp-config --no-session-persistence --output-format text --system-prompt 'You turn a wish into a command'`)
+	if !strings.Contains(out, "forty-two") || !strings.Contains(out, "done 0") {
+		t.Errorf("no answer: %q", out)
+	}
+	if out := run(`env; cat /proc/*/environ | tr '\0' '\n'`); strings.Contains(out, "canary") || strings.Contains(out, "made-up-login") {
+		t.Errorf("the login is in the terminal: %q", out)
+	}
+	must(t, s.SetBudget(store.Request{Source: "t", ID: "b"}, 1))
+	if out := run(`claude -p 'one more'`); !strings.Contains(out, "budget") || !strings.Contains(out, "done 1") {
+		t.Errorf("not refused without a budget: %q", out)
+	}
+	if !achieved(t, s) && len(types(t, s, "task.blocked")) > 0 {
+		t.Error("a program without an answer became a question to the owner")
 	}
 }
 

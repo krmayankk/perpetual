@@ -273,7 +273,8 @@ function words(e) {
     case "plan.accepted": return e.actor === "human" ? `Go ahead with version ${byID[b.plan].version} of the plan` : "This plan needs no OK, so it counts now";
     case "plan.declined": return `Keep the plan as it was, without version ${byID[b.plan].version}`;
     case "task.changed": return `Changed: ${title}`;
-    case "task.dropped": return `Left out from now on: ${title}`;
+    case "program.asked": return `A program in your terminal asked the model something (${b.text})`;
+    case "task.dropped": return tasks.get(e.task)?.kind === "ask" ? `A program in your terminal got no answer: ${b.why}` : `Left out from now on: ${title}`;
     case "saved": return `Saved my unfinished files, ${sizes(b)}`;
     case "handoff": return `Done: ${b.changed}. Still risky: ${b.risk}`;
     case "verdict": return (b.pass ? "✓ It works. " : "✗ Rejected. ") + b.checks.map(c => `${c.ok ? "✓" : "✗"} ${c.name}${c.ok ? "" : " → " + lastLine(c.output)}`).join("; ");
@@ -328,7 +329,7 @@ function sentBack(t) {
 }
 // What is going on, and whether you are needed, in words that need no other part of the page.
 function drawBusy() {
-  const g = goals.get(chosen), on = [...runs.values()].filter(r => r.goal === chosen && r.state === "running"), mine = stepsOf(chosen), job = {worker: "is building", verifier: "is checking", planner: "is working on the plan", guide: "is answering you"};
+  const g = goals.get(chosen), on = [...runs.values()].filter(r => r.goal === chosen && r.state === "running"), mine = stepsOf(chosen), job = {worker: "is building", verifier: "is checking", planner: "is working on the plan", guide: "is answering"};
   $("busy").hidden = !g || g.state !== "active" && !on.length;
   if ($("busy").hidden) return;
   const questions = [...tasks.values()].filter(t => t.goal === chosen && needsYou(t)).length + (g.offer ? 1 : 0);

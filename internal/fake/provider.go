@@ -22,6 +22,9 @@ const SlowWord = "(take your time)"
 // HangWord in a goal makes the first worker run a command that never ends by itself, until it gets a message.
 const HangWord = "(get stuck in a command)"
 
+// AnswerWord in a question of a program is followed by what the made-up model shall answer, up to the end of the line.
+const AnswerWord = "answer with: "
+
 func done() map[string]any {
 	return map[string]any{"outcome": "done", "changed": "The calculator does this now", "risk": "Only tried on one sum", "fault": "", "text": "", "problem": "", "need": "", "recommend": "", "details": ""}
 }
@@ -36,6 +39,10 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 		}
 		var q struct{ Model string }
 		json.Unmarshal(raw, &q)
+		if !strings.Contains(string(raw), `"name":"StructuredOutput"`) { // not an agent of ours, but a program of the owner's
+			say(w, q.Model, len(raw), plainAnswer(raw))
+			return
+		}
 		var name string
 		var answer map[string]any
 		text := string(raw)
@@ -111,6 +118,40 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e["type"], data)
 		}
 	})
+}
+
+func plainAnswer(raw []byte) string {
+	var q struct{ Messages []struct{ Content any } }
+	json.Unmarshal(raw, &q)
+	for _, m := range q.Messages {
+		parts, _ := m.Content.([]any)
+		for _, p := range append(parts, map[string]any{"text": m.Content}) {
+			b, _ := p.(map[string]any)
+			text, _ := b["text"].(string)
+			if _, after, ok := strings.Cut(text, AnswerWord); ok {
+				line, _, _ := strings.Cut(after, "\n")
+				return line
+			}
+		}
+	}
+	return "I am a made-up model, so this answer is too."
+}
+
+// say answers with words only.
+func say(w http.ResponseWriter, model string, size int, text string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, e := range []map[string]any{
+		{"type": "message_start", "message": map[string]any{"id": "msg_fake", "type": "message", "role": "assistant", "model": model,
+			"content": []int{}, "stop_reason": nil, "stop_sequence": nil, "usage": map[string]int{"input_tokens": size / 4, "output_tokens": 1}}},
+		{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": ""}},
+		{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": text}},
+		{"type": "content_block_stop", "index": 0},
+		{"type": "message_delta", "delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil}, "usage": map[string]int{"output_tokens": len(text)/4 + 1}},
+		{"type": "message_stop"},
+	} {
+		data, _ := json.Marshal(e)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e["type"], data)
+	}
 }
 
 // drafts leaves nothing out that is empty, because the shape asks for all of it.

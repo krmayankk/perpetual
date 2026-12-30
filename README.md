@@ -39,7 +39,7 @@ Its first try at negative numbers crashes, so you can see the verifier send it b
 | **Work** | A lane for you and each agent, with an arrow for every handover. Below it the steps in stages: how far each is, who is on it, and how the plan changed. Point at a step to follow it |
 | **Result** | |
 | Files | What was built and passed its checks |
-| Terminal | A shell in your own copy of the project, or of a step that is not finished, with commands to try |
+| Terminal | A shell in your own copy of the project, or of a step that is not finished, with commands to try. `claude -p` works in it and counts towards the budget |
 | Report | How it was built: time, cost, tokens, what went wrong and what is uncertain. Counted from the record. Publish from here |
 | **Behind the scenes** | |
 | Messages between agents | Who said what to whom, in plain words |

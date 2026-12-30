@@ -24,6 +24,7 @@ import (
 	"github.com/krmayankk/perpetual/internal/project"
 	"github.com/krmayankk/perpetual/internal/sandbox"
 	"github.com/krmayankk/perpetual/internal/store"
+	"github.com/krmayankk/perpetual/internal/terminal"
 	"github.com/krmayankk/perpetual/internal/web"
 )
 
@@ -44,6 +45,13 @@ Set PERPETUAL_HOME to keep its data somewhere other than ~/.perpetual.
 `
 
 func main() {
+	if filepath.Base(os.Args[0]) == "claude" { // in the owner's terminal
+		if err := terminal.Claude(os.Args[1:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "claude:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "perpetual:", err)
 		os.Exit(1)
