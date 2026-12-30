@@ -23,6 +23,7 @@ and whether anything needs them. They never need a terminal or the raw record to
 | What happened | Fixed by |
 | --- | --- |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |
+| A program that needs a model, such as `soup ask`, did not work in the terminal | #49 |
 | "Is it still trying? Why again? Did it get my message? Do I have to do anything?" needed a look into the database | #48 |
 | Steps lit up and faded as the mouse moved, and nobody knew why | #48 |
 | A new step contradicted an old check, and no answer of yours could solve that. It was tried again and again | #46 |

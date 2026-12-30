@@ -136,6 +136,9 @@ func (c *Controller) recover() error {
 			return err
 		}
 	}
+	if err := c.Store.DropPrograms(); err != nil {
+		return err
+	}
 	heads, err := c.Store.Heads()
 	if err != nil {
 		return err

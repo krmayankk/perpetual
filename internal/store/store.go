@@ -68,6 +68,8 @@ type Store struct {
 	db   *sql.DB
 	Home string // absolute
 	Live Live   // not stored
+
+	asked programs
 }
 
 func Open(home string) (*Store, error) {
@@ -486,6 +488,7 @@ type Brief struct {
 
 	// For the guide.
 	Question string   `json:"question,omitempty"`
+	Program  *Program `json:"program,omitempty"` // guide: answer this instead, and know nothing else
 	Route    bool     `json:"route,omitempty"`   // guide: it may pass the question on
 	Status   string   `json:"status,omitempty"`  // how the goal is going
 	Earlier  []string `json:"earlier,omitempty"` // the last questions and answers
@@ -561,7 +564,8 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 			t.get(`SELECT count(*) FROM event WHERE goal = ? AND type = 'look'`, []any{goal}, &g.Brief.Looked)
 			g.Brief.Steps, g.Brief.Offer, g.Brief.Talk = t.steps(goal), t.lastOffer(goal), t.talk(goal)
 		}
-		if role == "guide" {
+		program := g.Brief.Task == programTitle && role == "guide"
+		if role == "guide" && !program {
 			g.Brief.Question, g.Brief.Proof = g.Brief.Proof, ""
 			g.Brief.Status = t.status(goal)
 			t.get(`SELECT coalesce(json_extract(e.body, '$.route'), 0) FROM event e JOIN event a ON a.cause = e.id WHERE a.task = ? AND a.type = 'task.added'`, []any{g.Task}, &g.Brief.Route)
@@ -589,6 +593,11 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 			g.Run, g.Task, agent, role, g.Fence, event, g.Head)
 		t.do(`UPDATE lease SET run = ?, expires = ? WHERE task = ?`, g.Run, time.Now().Add(ttl).UnixMilli(), g.Task)
 		t.do(`UPDATE task SET state = ?, cause = ? WHERE id = ?`, want.to, event, g.Task)
+		if program {
+			if g.Brief.Program = s.asked.of(g.Task); g.Brief.Program == nil { // after the brief was recorded, which does not need it
+				g.Brief.Program = &Program{} // it has gone, and must not be taken for a question of the owner's
+			}
+		}
 		grant = &g
 		return nil
 	})
@@ -1020,6 +1029,9 @@ func (s *Store) Commit(goal, task int64) (commit string, err error) {
 
 // strike sends a task back after a failure, or to a person after too many.
 func (t *tx) strike(goal, task int64, back, cause, why string) {
+	if t.dropProgram(goal, task, cause, why) {
+		return
+	}
 	var strikes int64
 	t.get(`UPDATE task SET strikes = strikes + 1 WHERE id = ? RETURNING strikes`, []any{task}, &strikes)
 	if strikes >= maxStrikes {
@@ -1090,6 +1102,9 @@ func (t *tx) replaced(goal, task int64) map[Replaced]bool {
 
 // block hands a task to the owner. Everything else carries on.
 func (t *tx) block(goal, task int64, cause string, question body) {
+	if t.dropProgram(goal, task, cause, fmt.Sprint(question["problem"], ". ", question["details"])) {
+		return
+	}
 	question["why"], question["state"] = question["text"], "blocked"
 	event := t.emit(Event{Type: "task.blocked", Actor: "controller", Recipient: "human", Goal: goal, Task: task, Cause: cause}, question)
 	t.settle(task, "blocked", event)

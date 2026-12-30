@@ -33,10 +33,11 @@ type Terminals struct {
 
 // Shell is one shell. Its output is numbered in bytes from the start.
 type Shell struct {
-	Dir string // the copy, on this computer
-	Old bool   // the project has newer files than the copy
-	New bool   // the copy has just been given the newest files
-	tty *os.File
+	Dir  string // the copy, on this computer
+	Old  bool   // the project has newer files than the copy
+	shut func() // closes its way to Claude
+	New  bool   // the copy has just been given the newest files
+	tty  *os.File
 
 	mu    sync.Mutex
 	out   []byte
@@ -100,9 +101,18 @@ func (t *Terminals) Open(goal, task int64, fresh bool, cols, rows uint16) (*Shel
 		}
 	}
 	if sh == nil || sh.over() {
-		if sh, err = start(t.Box, name, goal, dir, cols, rows); err != nil {
+		if sh != nil && sh.shut != nil {
+			sh.shut()
+		}
+		socket, shut, err := t.listen(name, goal)
+		if err != nil {
 			return nil, err
 		}
+		if sh, err = start(t.Box, name, goal, dir, socket, cols, rows); err != nil {
+			shut()
+			return nil, err
+		}
+		sh.shut = shut
 		if t.open == nil {
 			t.open = map[string]*Shell{}
 		}
@@ -135,7 +145,7 @@ func control(f *os.File, request uintptr, arg unsafe.Pointer) error {
 	return nil
 }
 
-func start(box *sandbox.Sandbox, name string, goal int64, dir string, cols, rows uint16) (*Shell, error) {
+func start(box *sandbox.Sandbox, name string, goal int64, dir, socket string, cols, rows uint16) (*Shell, error) {
 	tty, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -156,7 +166,7 @@ func start(box *sandbox.Sandbox, name string, goal int64, dir string, cols, rows
 		tty.Close()
 		return nil, err
 	}
-	args := box.Shell(name, goal, dir)
+	args := box.Shell(name, goal, dir, socket)
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = end, end, end
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}

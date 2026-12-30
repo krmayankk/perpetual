@@ -159,6 +159,9 @@ func Run(in io.Reader, out io.Writer, model string) error {
 	if err := fromUs.Decode(&b); err != nil {
 		return err
 	}
+	if b.Program != nil {
+		return program(*b.Program, out, model)
+	}
 	role, ok := roles[b.Role]
 	if !ok {
 		return fmt.Errorf("Claude Code cannot be a %s", b.Role)
@@ -201,10 +204,7 @@ func Run(in io.Reader, out io.Writer, model string) error {
 	cmd := exec.Command(Program, "-p", "--input-format", "stream-json", "--replay-user-messages", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--model", model, "--dangerously-skip-permissions",
 		"--system-prompt", role.system+"\n"+b.Rules, "--json-schema", role.shape, "--tools", role.tools, "--strict-mcp-config",
 		"--setting-sources", "", "--disable-slash-commands", "--no-session-persistence")
-	cmd.Env = append(os.Environ(), "ANTHROPIC_BASE_URL="+sandbox.Out, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=32000")
-	if os.Getenv(Login) == "" {
-		cmd.Env = append(cmd.Env, "ANTHROPIC_API_KEY=added-outside-the-sandbox") // it wants one, and the door puts in the real one
-	}
+	cmd.Env = environment(32000)
 	cmd.Stderr = os.Stderr
 	stream, err1 := cmd.StdoutPipe()
 	stdin, err2 := cmd.StdinPipe()
@@ -247,6 +247,37 @@ func Run(in io.Reader, out io.Writer, model string) error {
 		}
 	}
 	return send(r)
+}
+
+// environment is what Claude Code needs to find its model.
+func environment(most int) []string {
+	env := append(os.Environ(), "ANTHROPIC_BASE_URL="+sandbox.Out, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", fmt.Sprint("CLAUDE_CODE_MAX_OUTPUT_TOKENS=", most))
+	if os.Getenv(Login) == "" {
+		env = append(env, "ANTHROPIC_API_KEY=added-outside-the-sandbox") // it wants one, and the door puts in the real one
+	}
+	return env
+}
+
+// program answers one question of a program, without tools, as claude -p would on the owner's computer.
+func program(q store.Program, out io.Writer, model string) error {
+	if q.Input == "" {
+		return errors.New("the program that asked has gone")
+	}
+	args := []string{"-p", "--model", model, "--output-format", "text", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence"}
+	if q.System != "" {
+		args = append(args, "--system-prompt", q.System)
+	}
+	cmd := exec.Command(Program, args...)
+	cmd.Env, cmd.Stdin = environment(8000), strings.NewReader(q.Input)
+	said, err := cmd.Output()
+	text := strings.TrimSpace(string(said))
+	if login := os.Getenv(Login); login != "" {
+		text = strings.ReplaceAll(text, login, "[login]")
+	}
+	if err != nil {
+		return fmt.Errorf("Claude Code failed: %w: %s", err, short(text))
+	}
+	return json.NewEncoder(out).Encode(store.Report{Type: "reply", Text: text})
 }
 
 // What the owner says while an agent is at work. Claude Code shows it to the model after the command that is running, and unread sees to it that this does not take long.

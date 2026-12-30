@@ -91,7 +91,7 @@ func (t *tx) status(goal int64) string {
 
 // earlier returns the last questions about a goal with their answers, without the current one.
 func (t *tx) earlier(goal, task int64) (out []string) {
-	for _, id := range t.list(`SELECT id FROM (SELECT id FROM task WHERE goal = ? AND kind = 'ask' AND state = 'verified' AND id < ? ORDER BY id DESC LIMIT 6) ORDER BY id`, goal, task) {
+	for _, id := range t.list(`SELECT id FROM (SELECT id FROM task WHERE goal = ? AND kind = 'ask' AND title <> ? AND state = 'verified' AND id < ? ORDER BY id DESC LIMIT 6) ORDER BY id`, goal, programTitle, task) {
 		var question, reply string
 		t.get(`SELECT t.proof, json_extract(e.body, '$.text') FROM task t JOIN event e ON e.id = t.cause WHERE t.id = ?`, []any{id}, &question, &reply)
 		out = append(out, "Question: "+cut(question, 2000)+"\nAnswer: "+cut(reply, 4000))

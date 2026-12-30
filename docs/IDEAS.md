@@ -6,7 +6,7 @@ What we decided to build, in this order, and why. [`UX.md`](UX.md) lists what is
 ## Next
 
 1. **An agent resolves conflicts.** Today, when two steps change the same lines, the later one is thrown away and done again. An agent should combine them, and the checks run on the result as always.
-2. **Fewer false stops.** The planner corrects its own contradictory checks. Heavy checks get more time. At the spending limit an agent waits instead of stopping.
+2. **Fewer false stops.** Mostly there: heavy checks get more time (#42), a contradiction goes to the planner and then to you (#46), and the planner asks first (#47). Left: at the spending limit an agent waits instead of stopping.
 
 ## Then
 

@@ -61,6 +61,9 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 			Need: "May I write that part myself instead?", Recommend: "Yes, write a small one yourself.",
 			Details: "**What I tried:**\n\n- Looked for a parser that is already installed: there is none\n- `pip install` needs the network"})
 	}
+	if b.Program != nil {
+		return enc.Encode(store.Report{Type: "reply", Text: "This is the demo team, so there is no model that could answer."})
+	}
 	switch b.Role {
 	case "guide":
 		say("Looking at how it is going")

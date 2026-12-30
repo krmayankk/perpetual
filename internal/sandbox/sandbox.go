@@ -26,7 +26,7 @@ var dockerfile []byte
 // Where things are found inside the sandbox. Nothing else of ours is there.
 const (
 	Binary = "/perpetual"            // this program
-	door   = "/door"                 // the socket that leads out, for agents that have one
+	Door   = "/door"                 // the socket that leads out, for agents that have one
 	Files  = "/files"                // its copy of the project, packed
 	Out    = "http://127.0.0.1:8080" // where the agent finds that door
 )
@@ -77,7 +77,7 @@ func (s *Sandbox) Command(run int64, env, agent []string, show map[string]string
 		args = append(args, "--mount", "type=bind,readonly,src="+from+",dst="+to)
 	}
 	if socket != "" {
-		args = append(args, "--mount", "type=bind,readonly,src="+socket+",dst="+door)
+		args = append(args, "--mount", "type=bind,readonly,src="+socket+",dst="+Door)
 	}
 	for _, v := range env { // a name alone takes its value from our own environment, so that it is on no command line
 		args = append(args, "-e", v)
@@ -88,7 +88,9 @@ func (s *Sandbox) Command(run int64, env, agent []string, show map[string]string
 // Shell returns the command for a terminal of the owner's, in the folder dir. It needs a terminal around
 // it. Unlike an agent it can reach the internet. It cannot write to the folder's own git data, because
 // git would later run programs that are named in there, outside of the sandbox.
-func (s *Sandbox) Shell(name string, goal int64, dir string) []string {
+//
+// claude in there is this program, which passes a question on to socket. See terminal.Claude.
+func (s *Sandbox) Shell(name string, goal int64, dir, socket string) []string {
 	return []string{"docker", "run", "-it", "--rm", "--init", "--pull", "never", "--log-driver", "none", "--name", shellName(s.home, name),
 		"--label", "perpetual.shell=" + Label(s.home), "--label", fmt.Sprint("perpetual.goal=", goal),
 		"--hostname", "sandbox", "--detach-keys", "ctrl-@,ctrl-@,ctrl-@",
@@ -97,6 +99,7 @@ func (s *Sandbox) Shell(name string, goal int64, dir string) []string {
 		"--read-only", "--tmpfs", "/tmp:exec,size=2g,mode=1777", "-w", "/work",
 		"-e", "HOME=/tmp", "-e", "TERM=xterm-256color", "-e", "COLORTERM=truecolor", "-e", "LANG=C.UTF-8", "-e", `PS1=\[\e[1;36m\]\W\[\e[0m\] $ `,
 		"--mount", "type=bind,src=" + dir + ",dst=/work", "--mount", "type=bind,readonly,src=" + dir + "/.git,dst=/work/.git",
+		"--mount", "type=bind,readonly,src=" + s.binary + ",dst=/usr/local/bin/claude", "--mount", "type=bind,readonly,src=" + socket + ",dst=" + Door,
 		s.image, "bash", "--noprofile", "--norc"}
 }
 
@@ -129,7 +132,7 @@ func EndShells(home string, goal int64) error {
 // agent does. It also ends when the harness goes away, which closes the input, and the kernel then
 // ends everything else in the container.
 func Inside(agent []string) error {
-	if _, err := os.Stat(door); err == nil {
+	if _, err := os.Stat(Door); err == nil {
 		if err := carry(); err != nil {
 			return err
 		}
@@ -186,7 +189,7 @@ func carry() error {
 			}
 			go func() {
 				defer in.Close()
-				out, err := net.Dial("unix", door)
+				out, err := net.Dial("unix", Door)
 				if err != nil {
 					return
 				}
