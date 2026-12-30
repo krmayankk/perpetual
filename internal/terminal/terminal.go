@@ -35,6 +35,7 @@ type Terminals struct {
 type Shell struct {
 	Dir string // the copy, on this computer
 	Old bool   // the project has newer files than the copy
+	New bool   // the copy has just been given the newest files
 	tty *os.File
 
 	mu    sync.Mutex
@@ -88,6 +89,16 @@ func (t *Terminals) Open(goal, task int64, fresh bool, cols, rows uint16) (*Shel
 	} else if err != nil {
 		return nil, err
 	}
+	was, _ := os.ReadFile(dir + ".commit")
+	old, updated := string(was) != commit, false
+	if old && (sh == nil || sh.over()) { // an open shell holds on to the files
+		if updated, err = t.Projects.Refresh(goal, string(was), commit, dir); err == nil && updated {
+			old, err = false, os.WriteFile(dir+".commit", []byte(commit), 0o600)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 	if sh == nil || sh.over() {
 		if sh, err = start(t.Box, name, goal, dir, cols, rows); err != nil {
 			return nil, err
@@ -97,8 +108,7 @@ func (t *Terminals) Open(goal, task int64, fresh bool, cols, rows uint16) (*Shel
 		}
 		t.open[name] = sh
 	}
-	was, _ := os.ReadFile(dir + ".commit")
-	sh.Old = string(was) != commit
+	sh.Old, sh.New = old, updated
 	return sh, sh.Size(cols, rows)
 }
 

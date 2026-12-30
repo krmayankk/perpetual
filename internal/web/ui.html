@@ -879,7 +879,7 @@ function follow(url, on, lost) {
 
 // --- Terminal: the owner's own shell, in a copy of the files. It is kept while the rest is drawn again. ---
 const drawTerminal = (() => {
-let term = null, fit = null, line = null, since = 0, open = "", typing = Promise.resolve(), waiting = "";
+let term = null, fit = null, line = null, since = 0, open = "", typing = Promise.resolve(), waiting = "", reopened = 0;
 const place = () => ({goal: chosen, task: +$("whose").value || 0});
 async function tell(cmd) {
   try {
@@ -908,7 +908,7 @@ function drawTerminal() {
   }
   if (open !== `${chosen}/${select.value}`) connect("open"); else if (came) term?.focus();
 }
-async function connect(how) {
+async function connect(how, again) {
   const key = open = `${chosen}/${$("whose").value}`, to = place(); line?.close(); line = null; waiting = ""; since = 0;
   let ready; typing = new Promise(r => ready = r); // keys wait until the shell has written its prompt
   $("termnote").textContent = "Opening"; $("termnote").className = "small dim"; $("folder").textContent = ""; $("tries").replaceChildren();
@@ -931,9 +931,14 @@ async function connect(how) {
   const o = await tell({...to, do: how, cols: term.cols, rows: term.rows}); if (key !== open) return;
   if (o.problem) { $("termnote").textContent = o.problem; $("termnote").className = "small bad"; return; }
   $("folder").textContent = o.dir; $("folder").title = "Your own copy, an ordinary folder on this computer. The work of the agents is not touched.";
-  $("termnote").textContent = o.old ? "The project has newer files than your copy. Start over to get them." : "";
+  $("termnote").textContent = [again ? "The harness was restarted, so this is a new shell." : "", o.new ? "Your copy now has the newest files. Build it again before you try them." : o.old ? "The project has newer files, but you changed something in your copy. Start over to get them." : ""].join(" ").trim();
   const ended = () => { line?.close(); line = null; since = 0; $("termnote").className = "small"; $("termnote").replaceChildren("This terminal has ended. ", btn("", "Open it again", () => connect("open"))); };
-  line = follow(`/terminal?goal=${to.goal}&task=${to.task}`, {message(m) { term.write(Uint8Array.from(atob(m.data), c => c.charCodeAt(0))); ready(); }, ended}, gone => { if (gone && key === open) ended(); });
+  line = follow(`/terminal?goal=${to.goal}&task=${to.task}`, {message(m) { term.write(Uint8Array.from(atob(m.data), c => c.charCodeAt(0))); ready(); }, ended}, gone => {
+    if (key !== open) return;
+    if (!gone) { $("termnote").className = "small bad"; $("termnote").textContent = "The harness does not answer. This terminal opens again when it is back."; }
+    else if (Date.now() - reopened > 5000) { reopened = Date.now(); connect("open", true); } // it was restarted, and its shells ended with it
+    else ended();
+  });
   term.focus(); tries(key, to);
 }
 // Commands from the project's own README, to run with one click. If some lines start with $, the others are output.

@@ -38,7 +38,7 @@ func terminals(mux *http.ServeMux, s *store.Store, projects *project.Projects, t
 				reply(w, nil, err)
 				return
 			}
-			reply(w, map[string]any{"dir": sh.Dir, "old": sh.Old}, nil)
+			reply(w, map[string]any{"dir": sh.Dir, "old": sh.Old, "new": sh.New}, nil)
 			return
 		}
 		sh, err := shells.Get(c.Goal, c.Task), error(nil)
