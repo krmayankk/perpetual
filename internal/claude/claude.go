@@ -340,7 +340,8 @@ func middle(s string) string {
 func Translate(stream io.Reader, send func(store.Report), finish func()) (store.Report, error) {
 	lines := bufio.NewReader(stream)
 	result, failed := store.Report{}, errors.New("Claude Code stopped without an answer")
-	last := "" // the newest note that has no answer yet
+	last := ""     // the newest note that has no answer yet
+	words := false // whether something was said since, which may be the answer without the words we asked for
 	heard := func(note, text string) { send(store.Report{Type: "heard", Note: note, Text: text}) }
 	shown := map[string]bool{} // the calls whose output is worth showing
 	for {
@@ -359,6 +360,7 @@ func Translate(stream io.Reader, send func(store.Report), finish func()) (store.
 			case "user":
 				if id, ok := strings.CutPrefix(e.UUID, noteUUID); ok && e.IsReplay {
 					last = "e_" + strings.ReplaceAll(id, "-", "")
+					words = false
 					heard(last, "")
 				}
 				var blocks []struct {
@@ -392,6 +394,9 @@ func Translate(stream io.Reader, send func(store.Report), finish func()) (store.
 						answer, _, _ = strings.Cut(strings.TrimSpace(answer), "\n")
 						heard(last, answer)
 						last = ""
+					} else if b.Type == "text" && text != "" && last != "" && !words {
+						heard(last, text)
+						words = true
 					}
 					if r.Text = text; text != "" {
 						send(r)

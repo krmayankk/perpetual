@@ -66,3 +66,12 @@ func TestCommandsAreShownWithTheirOutput(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+// Models do not always use the words we asked for.
+func TestAnAnswerCountsInAnyWords(t *testing.T) {
+	a := "e_0123456789abcdef"
+	_, heard, _ := translate(t, receipt(a)+says("There is no step 18 yet.")+says("Now the tests.")+fmt.Sprintf(done, "x"))
+	if want := []string{a + "=", a + "=There is no step 18 yet."}; !slices.Equal(heard, want) {
+		t.Errorf("%q", heard)
+	}
+}

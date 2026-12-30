@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -153,6 +154,7 @@ func (t *tx) plan(e Event, h holding, r Report) error {
 	if r.Tasks == nil {
 		r.Tasks = []Draft{}
 	}
+	r.Tasks = t.fresh(h.goal, r.Tasks)
 	event := t.emit(e, body{"text": r.Text, "about": r.About, "tasks": r.Tasks, "drop": r.Drop, "asks": r.Asks[:min(len(r.Asks), maxAsks)]})
 	changes := len(r.Tasks)+len(r.Drop) > 0
 	if !changes && t.steps(h.goal) == "" {
@@ -197,6 +199,34 @@ func (t *tx) plan(e Event, h holding, r Report) error {
 		t.do(`UPDATE goal SET offer = ? WHERE id = ?`, event, h.goal)
 	}
 	return t.err
+}
+
+// fresh renames new steps that have the name of a step, such as step-18 after 17 steps. Planners like to count on.
+func (t *tx) fresh(goal int64, drafts []Draft) []Draft {
+	drafts, name := slices.Clone(drafts), map[string]string{}
+	for i, d := range drafts {
+		if id := stepID(d.Key); id != 0 && !t.get(`SELECT 1 FROM task WHERE id = ? AND goal = ? AND kind = 'work' AND state <> 'abandoned'`, []any{id, goal}, new(int)) {
+			name[d.Key] = "new-" + d.Key
+			drafts[i].Key = name[d.Key]
+		}
+	}
+	for i, d := range drafts {
+		drafts[i].After = slices.Clone(d.After)
+		for j, key := range d.After {
+			if to := name[key]; to != "" {
+				drafts[i].After[j] = to
+			}
+		}
+	}
+	return drafts
+}
+
+// Explain tells whoever tries a run's task next why its result was refused.
+func (s *Store) Explain(run int64, why string) error {
+	return s.write(func(t *tx) error {
+		t.do(`UPDATE task SET finding = ? WHERE id = (SELECT task FROM run WHERE id = ? AND state = 'running')`, why, run)
+		return nil
+	})
 }
 
 // apply makes the steps what the plan says.
@@ -254,9 +284,6 @@ func (t *tx) apply(goal int64, cause string, p Report) error {
 		id, err := open(d.Key)
 		if err != nil {
 			return err
-		}
-		if id == 0 && stepID(d.Key) != 0 {
-			return fmt.Errorf("%w: there is no step %q to change", ErrInvalid, d.Key)
 		}
 		if id != 0 {
 			t.change(goal, id, d, cause, after)
