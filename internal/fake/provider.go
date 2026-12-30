@@ -33,22 +33,23 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 		}
 		var q struct{ Model string }
 		json.Unmarshal(raw, &q)
-		tasks := []map[string]any{}
-		for _, d := range plan {
-			tasks = append(tasks, map[string]any{"key": d.Key, "title": d.Title, "plain": d.Plain, "proof": d.Proof, "checks": d.Checks, "after": append([]string{}, d.After...)})
-		}
 		var name string
 		var answer map[string]any
 		text := string(raw)
 		switch {
 		case strings.Contains(text, "You are the planner"):
 			name = "StructuredOutput"
-			answer = map[string]any{"outcome": "plan", "text": "Two tasks can be done side by side after the first.", "problem": "", "need": "", "recommend": "", "details": "", "urls": []int{}, "about": about, "tasks": tasks}
+			p := first
+			if _, talk, ok := strings.Cut(text, "What you and the owner said about the plan"); ok {
+				p = replan(talk[strings.LastIndex(talk, store.OwnerSays):], text, "")
+			}
+			answer = map[string]any{"outcome": "plan", "text": p.Text, "problem": "", "need": "", "recommend": "", "details": "", "urls": []int{}, "about": about, "tasks": drafts(p.Tasks),
+				"drop": append([]string{}, p.Drop...), "asks": append([]store.Choice{}, p.Asks...)}
 			if strings.Contains(text, fmt.Sprintf("You can ask %d more times", store.MaxLooks)) {
-				answer = map[string]any{"outcome": "look", "text": lookWhy, "problem": "", "need": "", "recommend": "", "details": "", "urls": []string{lookAt}, "about": about, "tasks": []int{}}
+				answer = map[string]any{"outcome": "look", "text": lookWhy, "problem": "", "need": "", "recommend": "", "details": "", "urls": []string{lookAt}, "about": about, "tasks": []int{}, "drop": []int{}, "asks": []int{}}
 			}
 			if strings.Contains(text, StuckWord) {
-				answer = map[string]any{"outcome": "stuck", "text": "The goal does not say who it is for.", "problem": "It is not clear who will use this", "recommend": "", "details": "", "need": "Who will use this?", "urls": []int{}, "about": about, "tasks": []int{}}
+				answer = map[string]any{"outcome": "stuck", "text": "The goal does not say who it is for.", "problem": "It is not clear who will use this", "recommend": "", "details": "", "need": "Who will use this?", "urls": []int{}, "about": about, "tasks": []int{}, "drop": []int{}, "asks": []int{}}
 			}
 		case strings.Contains(text, "You are the guide"):
 			name, answer = "Bash", map[string]any{"command": "ls; [ ! -e calc.py ] || python3 calc.py '2 + 3 * 4'", "description": "Try it"}
@@ -102,4 +103,13 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e["type"], data)
 		}
 	})
+}
+
+// drafts leaves nothing out that is empty, because the shape asks for all of it.
+func drafts(list []store.Draft) []map[string]any {
+	out := []map[string]any{}
+	for _, d := range list {
+		out = append(out, map[string]any{"key": d.Key, "title": d.Title, "plain": d.Plain, "proof": d.Proof, "checks": d.Checks, "after": append([]string{}, d.After...)})
+	}
+	return out
 }

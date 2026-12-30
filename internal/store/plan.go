@@ -75,7 +75,7 @@ func (s *Store) AcceptPlan(r Request, goal int64, plan string) error {
 			}
 		}
 		if done != "" {
-			return t.revise(goal, "controller", "I accepted your last plan, but steps it changes or drops were finished meanwhile:"+done+" Make it again for how things are now."), nil
+			return t.revise(goal, "controller", "The owner accepted your last plan, but steps it changes or drops were finished meanwhile:"+done+" Make it again for how things are now."), nil
 		}
 		return t.accept(goal, "human", plan, p)
 	})
@@ -149,16 +149,28 @@ func (t *tx) plan(e Event, h holding, r Report) error {
 	if !changes && t.steps(h.goal) == "" {
 		return fmt.Errorf("%w: a plan needs 1 to %d tasks", ErrInvalid, maxTasks)
 	}
+	var late bool
 	if changes {
 		t.do(`SAVEPOINT trial`)
-		if err := t.apply(h.goal, event, r); err != nil {
-			return err
-		}
+		err := t.apply(h.goal, event, r)
 		t.do(`ROLLBACK TO trial`)
 		t.do(`RELEASE trial`)
+		if err != nil {
+			// Not its fault if a step was finished while it was thinking.
+			for _, key := range append(r.keys(), r.Drop...) {
+				late = late || t.get(`SELECT 1 FROM event WHERE type = 'task.verified' AND task = ? AND seq > (SELECT seq FROM event WHERE id = ?)`, []any{stepID(key), h.started}, new(int))
+			}
+			if !late {
+				return err
+			}
+		}
 	}
 	t.settle(h.task, "verified", event)
 	t.endRun(e.Run, "succeeded", "", event)
+	if late {
+		t.revise(h.goal, "controller", "A step that your last plan changes or drops was finished meanwhile. Make the plan again for how things are now.")
+		return t.err
+	}
 	// Something the owner said in the last moment, which this planner has not read.
 	var missed, auto bool
 	t.get(`SELECT EXISTS (SELECT 1 FROM event n WHERE n.type = 'revise' AND n.task = ? AND n.seq > (SELECT seq FROM event WHERE id = ?)
@@ -333,11 +345,14 @@ func (t *tx) lastOffer(goal int64) string {
 
 func (t *tx) talk(goal int64) (out []string) {
 	for _, seq := range t.list(`SELECT seq FROM (SELECT seq FROM event WHERE goal = ? AND type IN ('revise', 'plan') ORDER BY seq DESC LIMIT 30) ORDER BY seq`, goal) {
-		var kind, text string
+		var kind, text, actor string
 		t.get(`SELECT type, coalesce(json_extract(body, '$.text'), '') FROM event WHERE seq = ?`, []any{seq}, &kind, &text)
-		who := "Owner: "
+		t.get(`SELECT actor FROM event WHERE seq = ?`, []any{seq}, &actor)
+		who := OwnerSays
 		if kind == "plan" {
 			who = "You: "
+		} else if actor != "human" {
+			who = "The harness: "
 		}
 		out = append(out, who+cut(text, 4000))
 	}
@@ -346,5 +361,8 @@ func (t *tx) talk(goal int64) (out []string) {
 	}
 	return out
 }
+
+// OwnerSays begins what the owner said, among the lines of a talk.
+const OwnerSays = "Owner: "
 
 const maxAsks = 6

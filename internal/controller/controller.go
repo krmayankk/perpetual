@@ -383,7 +383,13 @@ func (c *Controller) look(ctx context.Context, g *store.Grant, f *files, r store
 			continue
 		}
 		if links == nil {
-			links = fetch.Links("", []byte(g.Brief.Goal+"\n"+strings.Join(g.Brief.Notes, "\n")))
+			said := g.Brief.Goal + "\n" + strings.Join(g.Brief.Notes, "\n")
+			for _, l := range g.Brief.Talk { // not what the planner itself said
+				if strings.HasPrefix(l, store.OwnerSays) {
+					said += "\n" + l
+				}
+			}
+			links = fetch.Links("", []byte(said))
 		}
 		text, err := c.Projects.File(g.Goal, f.commit, p.File)
 		if err != nil {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -98,6 +99,8 @@ func crashLane(t *testing.T, binary string, crashes int, seed int64, cut, killed
 				done[e.Task] = "built"
 			case e.Type == "plan", e.Type == "task.verified":
 				done[e.Task] = "verified"
+			case e.Type == "task.changed": // the owner wants it to be different
+				done[e.Task] = ""
 			case e.Type == "verdict" && strings.Contains(string(e.Body), `"pass":false`): // the only fair reason to redo it
 				done[e.Task] = ""
 			}
@@ -135,14 +138,13 @@ func crashLane(t *testing.T, binary string, crashes int, seed int64, cut, killed
 				res.Body.Close()
 				confirmed = res.StatusCode == 200
 			}
-			if !last && rng.Intn(3) == 0 { // sometimes an agent dies too
-				time.Sleep(time.Duration(rng.Int63n(int64(life)/2 + 1)))
-				for end := time.Now().Add(life); time.Now().Before(end); time.Sleep(time.Millisecond) {
-					if pids := tagged(home); len(pids) > 0 {
-						syscall.Kill(pids[rng.Intn(len(pids))], syscall.SIGKILL)
-						agents++
-						break
-					}
+			// The owner replies while it runs, and sometimes an agent dies too.
+			end, hit := time.Now().Add(life), time.Now().Add(time.Duration(rng.Int63n(int64(life)/2+1)))
+			for fatal := rng.Intn(3) == 0; !last && time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+				answer(t, home, i)
+				if pids := tagged(home); fatal && time.Now().After(hit) && len(pids) > 0 {
+					syscall.Kill(pids[rng.Intn(len(pids))], syscall.SIGKILL)
+					agents, fatal = agents+1, false
 				}
 			}
 		}
@@ -212,7 +214,8 @@ func crashLane(t *testing.T, binary string, crashes int, seed int64, cut, killed
 		crashes, busy, lost, agents, goals, asked)
 }
 
-// answer unblocks tasks whose agents we ended three times.
+// answer does what the owner does. It unblocks tasks whose agents we ended three times. It asks for a change to every
+// plan before it accepts one, and for another while that one is being built.
 func answer(t *testing.T, home string, round int) {
 	t.Helper()
 	s, err := Open(home)
@@ -229,6 +232,36 @@ func answer(t *testing.T, home string, round int) {
 	rows.Close()
 	for _, id := range blocked {
 		must(t, s.Answer(Request{"t", fmt.Sprint(round, "-", id)}, id, "carry on"))
+	}
+	rows, err = s.db.Query(`SELECT id, offer, (SELECT count(*) FROM event WHERE goal = g.id AND type = 'revise' AND actor = 'human'),
+	                        EXISTS (SELECT 1 FROM task WHERE goal = g.id AND kind = 'work') FROM goal g WHERE state = 'active'`)
+	must(t, err)
+	type goal struct {
+		id       int64
+		offer    string
+		said     int
+		building bool
+	}
+	var goals []goal
+	for rows.Next() {
+		var g goal
+		must(t, rows.Scan(&g.id, &g.offer, &g.said, &g.building))
+		goals = append(goals, g)
+	}
+	rows.Close()
+	for _, g := range goals {
+		req, err := Request{"owner", fmt.Sprint(g)}, error(nil)
+		switch {
+		case g.said == 0 && g.offer != "":
+			err = s.Revise(req, g.id, "Leave out bad input")
+		case g.offer != "":
+			err = s.AcceptPlan(req, g.id, g.offer)
+		case g.said == 1 && g.building:
+			err = s.Revise(req, g.id, "Bring back bad input")
+		}
+		if err != nil && !errors.Is(err, ErrGone) { // the harness can be faster
+			t.Fatal(err)
+		}
 	}
 }
 

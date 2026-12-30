@@ -1,0 +1,250 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func draft(key string, after ...string) Draft {
+	return Draft{Key: key, Title: strings.ToUpper(key), Proof: key + " works", Checks: checks, After: after}
+}
+
+func offerOf(t *testing.T, s *Store) (id string) {
+	t.Helper()
+	must(t, s.db.QueryRow(`SELECT offer FROM goal WHERE id = 1`).Scan(&id))
+	return id
+}
+
+func kinds(t *testing.T, s *Store, kind string) (n int) {
+	t.Helper()
+	events, err := s.Events(0, 1000)
+	must(t, err)
+	for _, e := range events {
+		if e.Type == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// discussed is a goal whose first plan, A and then B, was accepted. A is task 2 and B is task 3.
+func discussed(t *testing.T) (*Store, func() Request) {
+	s, n := open(t), 0
+	req := func() Request { n++; return Request{"t", fmt.Sprint(n)} }
+	must(t, s.DiscussGoal(req(), "g"))
+	accept(t, s, next(t, s, "planner"), plan)
+	must(t, s.AcceptPlan(req(), 1, offerOf(t, s)))
+	return s, req
+}
+
+func TestNothingIsBuiltBeforeTheOwnerAcceptsThePlan(t *testing.T) {
+	s, n := open(t), 0
+	req := func() Request { n++; return Request{"t", fmt.Sprint(n)} }
+	must(t, s.DiscussGoal(req(), "g"))
+	accept(t, s, next(t, s, "planner"), plan)
+	if g, _ := s.Next("w", "worker", time.Minute); g != nil {
+		t.Fatal("work started without an OK")
+	}
+	seen := offerOf(t, s)
+
+	must(t, s.Revise(req(), 1, "leave out b"))
+	if err := s.AcceptPlan(req(), 1, seen); !errors.Is(err, ErrGone) {
+		t.Fatal("a plan that is being changed was accepted:", err)
+	}
+	g := next(t, s, "planner")
+	if want := []string{"You: ", "Owner: leave out b"}; !slices.Equal(g.Brief.Talk, want) || !strings.Contains(g.Brief.Offer, `"B"`) || g.Brief.Steps != "" {
+		t.Fatalf("the planner was told %q, %s, %q", g.Brief.Talk, g.Brief.Offer, g.Brief.Steps)
+	}
+	accept(t, s, g, Report{Type: "plan", Text: "ok", Tasks: []Draft{draft("a")}})
+	if err := s.AcceptPlan(req(), 1, seen); !errors.Is(err, ErrGone) {
+		t.Fatal("the owner accepted a plan they had not seen:", err)
+	}
+	if err := s.DeclinePlan(req(), 1, offerOf(t, s)); !errors.Is(err, ErrInvalid) {
+		t.Fatal("there was no other plan to keep:", err)
+	}
+	must(t, s.AcceptPlan(req(), 1, offerOf(t, s)))
+	accept(t, s, next(t, s, "worker"), Report{Type: "handoff", Work: "w"})
+	accept(t, s, next(t, s, "verifier"), pass)
+	if got := state(t, s, "goal", 1); got != "achieved" {
+		t.Fatal(got)
+	}
+}
+
+func TestAChangeStopsOnlyTheStepsItTouches(t *testing.T) {
+	s, req := discussed(t)
+	accept(t, s, next(t, s, "worker"), Report{Type: "handoff", Work: "w"})
+	accept(t, s, next(t, s, "verifier"), pass)
+	b := next(t, s, "worker")
+	if done, err := s.Accept(b.Run, b.Fence, Report{Type: "saved", Work: "half"}); done || err != nil {
+		t.Fatal(done, err)
+	}
+
+	must(t, s.Revise(req(), 1, "b should be blue, and add c"))
+	p := next(t, s, "planner")
+	if !strings.Contains(p.Brief.Steps, "step-2 [done") || !strings.Contains(p.Brief.Steps, "step-3 [being built]: B\n  after step-2") {
+		t.Fatal(p.Brief.Steps)
+	}
+	blue := draft("step-3", "step-2")
+	blue.Title = "Blue B"
+	accept(t, s, p, Report{Type: "plan", Text: "ok", Tasks: []Draft{blue, draft("c", "step-3")}})
+	must(t, s.Renew(b.Run, b.Fence, time.Minute)) // until it is accepted, the old plan counts
+
+	must(t, s.AcceptPlan(req(), 1, offerOf(t, s)))
+	if _, err := s.Accept(b.Run, b.Fence, Report{Type: "handoff", Work: "old"}); !errors.Is(err, ErrStale) {
+		t.Fatal("work on the old step was taken:", err)
+	}
+	again := next(t, s, "worker")
+	if again.Task != 3 || again.Brief.Task != "Blue B" || again.Work != "half" || again.Brief.Attempt != 1 || !strings.Contains(again.Brief.Finding, "changed this step") {
+		t.Fatalf("%+v", again)
+	}
+	if state(t, s, "task", 2) != "verified" || state(t, s, "task", 5) != "ready" {
+		t.Fatal("the other steps are not as they should be")
+	}
+	if g, _ := s.Next("w2", "worker", time.Minute); g != nil {
+		t.Fatal("C did not wait for B")
+	}
+}
+
+func TestDroppingTheLastOpenStepsFinishesTheGoal(t *testing.T) {
+	s, req := discussed(t)
+	accept(t, s, next(t, s, "worker"), Report{Type: "handoff", Work: "w"})
+	accept(t, s, next(t, s, "verifier"), pass)
+	must(t, s.Revise(req(), 1, "that is enough"))
+	accept(t, s, next(t, s, "planner"), Report{Type: "plan", Text: "ok", Drop: []string{"step-3"}})
+	b := next(t, s, "worker") // it carries on until then, and may even finish
+	if state(t, s, "goal", 1) != "active" {
+		t.Fatal("finished without the OK")
+	}
+	must(t, s.AcceptPlan(req(), 1, offerOf(t, s)))
+	if got := state(t, s, "goal", 1); got != "achieved" {
+		t.Fatal(got)
+	}
+	if err := s.Renew(b.Run, b.Fence, time.Minute); !errors.Is(err, ErrStale) {
+		t.Fatal("its worker was not stopped:", err)
+	}
+}
+
+func TestDecliningKeepsTheStepsAndAnswersChangeNothing(t *testing.T) {
+	s, req := discussed(t)
+	must(t, s.Revise(req(), 1, "why b?"))
+	accept(t, s, next(t, s, "planner"), Report{Type: "plan", Text: "because"})
+	if offerOf(t, s) != "" {
+		t.Fatal("an answer waits for an OK")
+	}
+	must(t, s.Revise(req(), 1, "drop b"))
+	accept(t, s, next(t, s, "planner"), Report{Type: "plan", Text: "ok", Drop: []string{"step-3"}})
+	for range 2 { // the goal cannot end while the owner is deciding
+		accept(t, s, next(t, s, "worker"), Report{Type: "handoff", Work: "w"})
+		accept(t, s, next(t, s, "verifier"), pass)
+	}
+	if got := state(t, s, "goal", 1); got != "active" {
+		t.Fatal(got)
+	}
+	must(t, s.DeclinePlan(req(), 1, offerOf(t, s)))
+	if got := state(t, s, "goal", 1); got != "achieved" {
+		t.Fatal(got)
+	}
+}
+
+// A step can be finished while the planner is thinking, and while the owner is reading.
+func TestAStepThatIsFinishedMeanwhileIsKept(t *testing.T) {
+	for _, when := range []string{"thinking", "reading"} {
+		s, req := discussed(t)
+		finish := func() {
+			accept(t, s, next(t, s, "worker"), Report{Type: "handoff", Work: "w"})
+			accept(t, s, next(t, s, "verifier"), pass)
+		}
+		must(t, s.Revise(req(), 1, "drop a"))
+		p := next(t, s, "planner")
+		if when == "thinking" {
+			finish()
+		}
+		alone := draft("step-3")
+		accept(t, s, p, Report{Type: "plan", Text: "ok", Tasks: []Draft{alone}, Drop: []string{"step-2"}})
+		if when == "reading" {
+			finish()
+			must(t, s.AcceptPlan(req(), 1, offerOf(t, s)))
+		}
+		if state(t, s, "task", 2) != "verified" || offerOf(t, s) != "" || kinds(t, s, "task.dropped") != 0 {
+			t.Fatal(when, "finished work was dropped, or the old plan can still be accepted")
+		}
+		if g := next(t, s, "planner"); g.Brief.Attempt != 1 || !strings.Contains(g.Brief.Talk[len(g.Brief.Talk)-1], "The harness: ") {
+			t.Fatalf("%s: %+v", when, g.Brief)
+		}
+	}
+}
+
+func TestAMessageThatThePlannerDidNotReadIsNotLost(t *testing.T) {
+	s, n := open(t), 0
+	req := func() Request { n++; return Request{"t", fmt.Sprint(n)} }
+	must(t, s.DiscussGoal(req(), "g"))
+	g := next(t, s, "planner")
+	must(t, s.Revise(req(), 1, "make it red"))
+	notes, err := s.Notes(1, g.Task, g.Noted)
+	if err != nil || len(notes) != 1 {
+		t.Fatal(notes, err)
+	}
+	accept(t, s, g, plan)
+	if offerOf(t, s) != "" {
+		t.Fatal("a plan that missed a message can be accepted")
+	}
+	g = next(t, s, "planner")
+	must(t, s.Revise(req(), 1, "and round"))
+	notes, _ = s.Notes(1, g.Task, g.Noted)
+	if _, err := s.Accept(g.Run, g.Fence, Report{Type: "heard", Note: notes[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	accept(t, s, g, plan)
+	if offerOf(t, s) == "" {
+		t.Fatal("it had read everything")
+	}
+}
+
+func TestImpossibleChangesAreRefused(t *testing.T) {
+	s, req := discussed(t)
+	accept(t, s, next(t, s, "worker"), Report{Type: "handoff", Work: "w"})
+	accept(t, s, next(t, s, "verifier"), pass)
+	must(t, s.Revise(req(), 1, "x"))
+	g := next(t, s, "planner")
+	before, _ := s.Events(0, 1000)
+	for what, r := range map[string]Report{
+		"drops finished work":         {Drop: []string{"step-2"}},
+		"changes finished work":       {Tasks: []Draft{draft("step-2")}},
+		"drops what is not there":     {Drop: []string{"step-9"}},
+		"changes what is not there":   {Tasks: []Draft{draft("step-9")}},
+		"drops the plan itself":       {Drop: []string{"step-1"}},
+		"goes in a circle":            {Tasks: []Draft{draft("c", "step-3"), draft("step-3", "c")}},
+		"waits for itself":            {Tasks: []Draft{draft("step-3", "step-3")}},
+		"waits for what it dropped":   {Drop: []string{"step-3"}, Tasks: []Draft{draft("c", "step-3")}},
+		"has a step without a check":  {Tasks: []Draft{{Key: "c", Title: "C", Proof: "p"}}},
+		"names a step in another way": {Drop: []string{"step-03"}},
+	} {
+		r.Type = "plan"
+		if _, err := s.Accept(g.Run, g.Fence, r); !errors.Is(err, ErrInvalid) {
+			t.Errorf("a plan that %s: %v", what, err)
+		}
+	}
+	if after, _ := s.Events(0, 1000); len(after) != len(before) {
+		t.Fatal("a refused plan left something behind")
+	}
+}
+
+func TestPlansFromOlderDataCanBeChanged(t *testing.T) {
+	s := planned(t) // whose steps came straight from the plan, as they used to
+	if offerOf(t, s) != "" || kinds(t, s, "plan.accepted") != 1 {
+		t.Fatal("a goal that needs no OK did not accept its plan by itself")
+	}
+	must(t, s.Revise(Request{"t", "2"}, 1, "drop b"))
+	g := next(t, s, "planner")
+	if g.Brief.Offer != "" {
+		t.Fatal("an accepted plan was called a proposal")
+	}
+	accept(t, s, g, Report{Type: "plan", Text: "ok", Drop: []string{"step-3"}})
+	if got := state(t, s, "task", 3); got != "abandoned" {
+		t.Fatal(got)
+	}
+}
