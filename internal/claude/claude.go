@@ -146,7 +146,15 @@ func Run(in io.Reader, out io.Writer, model string) error {
 	}
 	var mu sync.Mutex
 	enc := json.NewEncoder(out)
-	send := func(r store.Report) error { mu.Lock(); defer mu.Unlock(); return enc.Encode(r) }
+	login := os.Getenv(Login)
+	send := func(r store.Report) error {
+		if login != "" { // a command may print its environment, which is no reason to throw the work away
+			r.Text, r.Command = strings.ReplaceAll(r.Text, login, "[login]"), strings.ReplaceAll(r.Command, login, "[login]")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return enc.Encode(r)
+	}
 	say := func(text string) { send(store.Report{Type: "progress", Text: text}) }
 	stop := func(bool) {}
 	if b.Role == "worker" {
@@ -178,8 +186,7 @@ func Run(in io.Reader, out io.Writer, model string) error {
 			messages.Encode(message(n.ID, fmt.Sprintf(steer, n.Text)))
 		}
 	}()
-	heard := func(note, text string) { send(store.Report{Type: "heard", Note: note, Text: text}) }
-	r, err := Translate(stream, say, heard, func() { stdin.Close() })
+	r, err := Translate(stream, func(r store.Report) { send(r) }, func() { stdin.Close() })
 	if exit := cmd.Wait(); err == nil && exit != nil {
 		err = fmt.Errorf("Claude Code failed: %w", exit)
 	}
@@ -280,15 +287,41 @@ func short(s string) string {
 	return s
 }
 
-// Translate reads what Claude Code prints, passes on what it says and does, and returns its result. heard is
-// called when it has read a note, and again with its answer.
+// plain is the text of a tool's result, which is a string or a list of parts.
+func plain(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var parts []struct{ Text string }
+	json.Unmarshal(raw, &parts)
+	for _, p := range parts {
+		text += p.Text
+	}
+	return text
+}
+
+// middle leaves out the middle of a long text: how it starts says what it is, and how it ends says how it went.
+func middle(s string) string {
+	const first, last = 1000, 3000
+	r := []rune(s)
+	if len(r) <= first+last {
+		return s
+	}
+	return fmt.Sprintf("%s\n… %d characters left out …\n%s", string(r[:first]), len(r)-first-last, string(r[len(r)-last:]))
+}
+
+// Translate reads what Claude Code prints, passes on what it says, runs and has heard, and returns its result.
+// A note leads to two reports: one when it has been read, and one with the answer.
 //
 // finish is called at every result, and tells Claude Code that no more messages will come. If one came just
 // before, it is still answered, with another result. The last one counts.
-func Translate(stream io.Reader, say func(string), heard func(note, text string), finish func()) (store.Report, error) {
+func Translate(stream io.Reader, send func(store.Report), finish func()) (store.Report, error) {
 	lines := bufio.NewReader(stream)
 	result, failed := store.Report{}, errors.New("Claude Code stopped without an answer")
 	last := "" // the newest note that has no answer yet
+	heard := func(note, text string) { send(store.Report{Type: "heard", Note: note, Text: text}) }
+	shown := map[string]bool{} // the calls whose output is worth showing
 	for {
 		line, err := lines.ReadBytes('\n')
 		var e struct {
@@ -307,24 +340,40 @@ func Translate(stream io.Reader, say func(string), heard func(note, text string)
 					last = "e_" + strings.ReplaceAll(id, "-", "")
 					heard(last, "")
 				}
+				var blocks []struct {
+					Type    string
+					ID      string `json:"tool_use_id"`
+					Failed  bool   `json:"is_error"`
+					Content json.RawMessage
+				}
+				json.Unmarshal(e.Message.Content, &blocks) // a note is plain text, and has none
+				for _, b := range blocks {
+					if b.Type == "tool_result" && shown[b.ID] {
+						send(store.Report{Type: "output", Call: b.ID, Text: middle(plain(b.Content)), Failed: b.Failed})
+					}
+				}
 			case "assistant":
 				var blocks []struct {
-					Type, Text, Thinking, Name string
-					Input                      map[string]any
+					Type, Text, Thinking, Name, ID string
+					Input                          map[string]any
 				}
 				json.Unmarshal(e.Message.Content, &blocks)
 				for _, b := range blocks {
 					text := strings.TrimSpace(b.Text + b.Thinking)
+					r := store.Report{Type: "progress"}
 					if b.Type == "tool_use" {
 						text = doing(b.Name, b.Input)
+						if c, _ := b.Input["command"].(string); b.Name == "Bash" {
+							r.Call, r.Command, shown[b.ID] = b.ID, middle(c), true
+						}
 					}
 					if _, answer, ok := strings.Cut(text, toOwner); ok && last != "" {
 						answer, _, _ = strings.Cut(strings.TrimSpace(answer), "\n")
 						heard(last, answer)
 						last = ""
 					}
-					if text != "" {
-						say(text)
+					if r.Text = text; text != "" {
+						send(r)
 					}
 				}
 			case "result":

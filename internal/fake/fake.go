@@ -133,6 +133,10 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 		}
 		enc.Encode(store.Report{Type: "saved", Patch: patch})
 		say("Trying it once more before I hand it over")
+		const try = "python3 calc.py '2 + 3'"
+		enc.Encode(store.Report{Type: "progress", Text: "Running: " + try, Call: "try", Command: try})
+		tried, err := exec.Command("bash", "-c", try).CombinedOutput()
+		enc.Encode(store.Report{Type: "output", Call: "try", Text: string(tried), Failed: err != nil})
 		return enc.Encode(store.Report{Type: "handoff", Changed: w.changed, Risk: w.risk, Patch: patch})
 	}
 	return fmt.Errorf("unknown role %q", b.Role)

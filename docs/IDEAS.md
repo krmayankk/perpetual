@@ -9,8 +9,7 @@ What we decided to build, in this order, and why. [`UX.md`](UX.md) lists what is
 2. **Ask for a change to a finished project.** Say it in the chat, and it becomes a new checked step. First try: `soup https://www.yahoo.com` should answer "Tell me what to look for, such as `h3`", and a crawl should show how far it is and list each match once.
 3. **An agent resolves conflicts.** Today, when two steps change the same lines, the later one is thrown away and done again. An agent should combine them, and the checks run on the result as always.
 4. **Fewer false stops.** The planner corrects its own contradictory checks. Heavy checks get more time. At the spending limit an agent waits instead of stopping.
-5. **Watch an agent live.** Each command with its output, like a terminal.
-6. **One box without a choice.** You just type, and the harness works out whether it is a question, a message to an agent or a change to the plan. It shows what it understood before it acts.
+5. **One box without a choice.** You just type, and the harness works out whether it is a question, a message to an agent or a change to the plan. It shows what it understood before it acts.
 
 ## Then
 

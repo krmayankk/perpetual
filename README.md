@@ -45,7 +45,7 @@ Its first try at negative numbers crashes, so you can see the verifier send it b
 | Every event | As stored, and the event that caused it |
 | State | The harness's own tables: tasks, leases, runs, inbox |
 
-Whoever is working is shown above every view. Click anything for its details. Put `(get stuck)` in a goal to see an agent stop and ask you something,
+Whoever is working is shown above every view. Click an agent to see its commands and what they print, live, and to tell it something. Click anything else for its details. Put `(get stuck)` in a goal to see an agent stop and ask you something,
 or `(try to escape)` to see one really try to get out of its sandbox.
 
 ### With Claude Code

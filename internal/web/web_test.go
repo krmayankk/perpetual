@@ -69,6 +69,8 @@ func history(t *testing.T) *store.Store {
 	do(s.Saved(g, commit, []fetch.Page{{URL: hostile, File: "<b>x", Bytes: 5}, {URL: hostile, Why: hostile}}))
 	g = next("planner")
 	report(g, store.Report{Type: "progress", Text: hostile})
+	report(g, store.Report{Type: "progress", Text: "Running: " + hostile, Call: "1", Command: hostile})
+	report(g, store.Report{Type: "output", Call: "1", Text: hostile, Failed: true})
 	report(g, store.Report{Type: "plan", About: &store.About{Name: hostile, What: hostile, Helps: hostile, Story: "s", Try: "t"}, Tasks: []store.Draft{{Key: "a", Title: "A", Plain: hostile, Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}}, {Key: "b", Title: hostile, Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}, After: []string{"a"}}}})
 	g = next("worker")
 	do(s.Fail(g.Run, "lost", "quiet"))
@@ -137,7 +139,7 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 	})
 	server.Start()
 	t.Cleanup(server.Close) // after the parallel subtests, unlike defer
-	for _, tab := range []string{"record", "conversation", "team", "state", "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier", "files", "plan", "chat", "terminal"} {
+	for _, tab := range []string{"record", "conversation", "team", "state", "record/event/2", "team/task/2", "team/run/1", "team/run/2", "team/agent/verifier", "files", "plan", "chat", "terminal"} {
 		t.Run(tab, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -164,6 +166,10 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 			case "team":
 				if !strings.Contains(dom, `class="job bad"`) || !strings.Contains(dom, "Stopped") {
 					t.Error("the team or its tasks are missing")
+				}
+			case "team/run/2":
+				if !strings.Contains(dom, `<pre class="ran">$ &lt;img`) || !strings.Contains(dom, `<pre class="out bad">&lt;img`) {
+					t.Error("the command or its output is missing")
 				}
 			case "record/event/2", "team/task/2", "team/run/1", "team/agent/verifier":
 				_, drawer, _ := strings.Cut(dom, `id="drawer"`)
