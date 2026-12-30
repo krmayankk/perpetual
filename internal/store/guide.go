@@ -50,7 +50,7 @@ func (t *tx) status(goal int64) string {
 	if t.get(`SELECT offer FROM goal WHERE id = ? AND offer <> ''`, []any{goal}, &plan) {
 		b.WriteString("(The planner's latest plan is waiting for the owner to accept it, under the chat. Until then these steps count, if there are any.)\n")
 	}
-	for i, id := range t.list(`SELECT id FROM task WHERE goal = ? AND kind = 'work' ORDER BY id`, goal) {
+	for i, id := range t.list(`SELECT id FROM task k WHERE goal = ? AND kind = 'work' AND NOT EXISTS (SELECT 1 FROM event WHERE task = k.id AND type = 'task.dropped') ORDER BY id`, goal) {
 		var title, state, finding string
 		var strikes int
 		t.get(`SELECT title, state, strikes, finding FROM task WHERE id = ?`, []any{id}, &title, &state, &strikes, &finding)

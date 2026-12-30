@@ -19,7 +19,7 @@ type step struct {
 	micros             int64
 	runs               int
 	took               time.Duration
-	done               bool
+	done, dropped      bool
 }
 
 // Report tells how a goal was built, in Markdown. Every number is counted from the record. It leaves out
@@ -29,6 +29,8 @@ func Report(s *store.Store, goal int64, files []string) (string, error) {
 	var (
 		about                       store.About
 		reasons                     string
+		plans                       = map[string]*store.About{} // by event, until one is accepted
+		rounds                      int
 		steps                       = map[int64]*step{}
 		order                       []int64
 		skip                        = map[int64]bool{} // tasks that only answered a question
@@ -41,6 +43,11 @@ func Report(s *store.Store, goal int64, files []string) (string, error) {
 		runs                        int
 	)
 	at := func(e store.Event) time.Time { t, _ := time.Parse(time.RFC3339, e.At); return t }
+	use := func(plan string) {
+		if a := plans[plan]; a != nil {
+			about = *a
+		}
+	}
 	for after := int64(0); ; {
 		events, err := s.Events(after, 1000)
 		if err != nil {
@@ -55,13 +62,13 @@ func Report(s *store.Store, goal int64, files []string) (string, error) {
 				continue
 			}
 			var b struct {
-				Kind, Title, Plain, Text, Why, Problem, Risk, State, Model string
-				Checks                                                     json.RawMessage
-				About                                                      *store.About
-				Brief                                                      struct{ Role string }
-				Input, Output, Micros                                      int64
-				CacheRead                                                  int64 `json:"cache_read"`
-				CacheWrite                                                 int64 `json:"cache_write"`
+				Kind, Title, Plain, Text, Why, Problem, Risk, State, Model, Plan string
+				Checks                                                           json.RawMessage
+				About                                                            *store.About
+				Brief                                                            struct{ Role string }
+				Input, Output, Micros                                            int64
+				CacheRead                                                        int64 `json:"cache_read"`
+				CacheWrite                                                       int64 `json:"cache_write"`
 			}
 			if err := json.Unmarshal(e.Body, &b); err != nil {
 				return "", err
@@ -78,16 +85,32 @@ func Report(s *store.Store, goal int64, files []string) (string, error) {
 				begin = at(e)
 			case "goal.achieved", "goal.stopped":
 				end = at(e)
+			case "revise":
+				if e.Actor == "human" {
+					rounds++
+				}
+			case "task.changed":
+				if t != nil {
+					t.title, t.plain, t.checks = b.Title, b.Plain, nil
+					json.Unmarshal(b.Checks, &t.checks)
+				}
+			case "task.dropped":
+				if t != nil {
+					t.dropped = true
+				}
+			case "plan.accepted":
+				use(b.Plan)
 			case "task.added":
 				if b.Kind == "work" {
+					use(e.Cause) // it counted at once in older data
 					t = &step{title: b.Title, plain: b.Plain}
 					json.Unmarshal(b.Checks, &t.checks)
 					steps[e.Task], order = t, append(order, e.Task)
 				}
 			case "plan":
-				reasons = b.Text
-				if b.About != nil {
-					about = *b.About
+				plans[e.ID] = b.About
+				if reasons == "" { // later ones only say what they changed
+					reasons = b.Text
 				}
 			case "run.started":
 				started[e.Run] = e
@@ -147,8 +170,11 @@ func Report(s *store.Store, goal int64, files []string) (string, error) {
 	if len(order) == 0 {
 		return "", fmt.Errorf("%w: there is no plan yet", store.ErrGone)
 	}
-	done, first := 0, 0
+	done, first, wanted := 0, 0, 0
 	for _, t := range steps {
+		if !t.dropped {
+			wanted++
+		}
 		if t.done {
 			done++
 			if t.runs == 1 {
@@ -176,12 +202,15 @@ func Report(s *store.Store, goal int64, files []string) (string, error) {
 	}
 	working := busy(spans)
 	p("## In numbers\n\n| | |\n| --- | --- |")
-	p("| Steps that passed their checks | %d of %d |", done, len(order))
+	p("| Steps that passed their checks | %d of %d |", done, wanted)
 	p("| Of those, by the first worker that tried | %d |", first)
 	p("| Time with at least one agent at work | %s |", span(working))
 	p("| Time from start to finish | %s |", span(end.Sub(begin)))
 	p("| Agent runs, with planning and checking | %d |", runs)
 	p("| Times a person had to answer | %d |", answers)
+	if rounds > 0 {
+		p("| Messages about the plan from that person | %d |", rounds)
+	}
 	p("| Cost at the provider's list prices | $%.2f |", float64(micros)/1e6)
 	p("| Model | %s |", strings.Join(models, ", "))
 	p("| Model calls | %s |", count(calls))
@@ -194,6 +223,8 @@ func Report(s *store.Store, goal int64, files []string) (string, error) {
 		t, state := steps[id], "not finished"
 		if t.done {
 			state = "passed"
+		} else if t.dropped {
+			state = "left out on the way"
 		}
 		p("| %d | %s | %d | %s | $%.2f | %s |", i+1, cell(t.title), t.runs, span(t.took), float64(t.micros)/1e6, state)
 	}
@@ -205,6 +236,9 @@ func Report(s *store.Store, goal int64, files []string) (string, error) {
 	}
 	p("## What was checked\n\nEach check is a command that had to succeed on a fresh copy. The checks of earlier steps ran again after every later step.\n")
 	for i, id := range order {
+		if steps[id].dropped {
+			continue
+		}
 		for _, c := range steps[id].checks {
 			p("- Step %d: %s", i+1, plain(line(c.Name)))
 		}

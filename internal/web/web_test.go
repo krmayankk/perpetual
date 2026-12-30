@@ -53,7 +53,7 @@ func history(t *testing.T) *store.Store {
 	do(s.Kill(req(), 0))
 	do(s.Release(req()))
 	do(s.SetBudget(req(), 5e6))
-	do(s.AddGoal(req(), hostile, "*"))
+	do(s.DiscussGoal(req(), hostile, "*"))
 	do(s.AddNote(req(), 1, 0, "a note"))
 	p := project.Open(s.Home)
 	head, err := p.Start(1)
@@ -72,6 +72,17 @@ func history(t *testing.T) *store.Store {
 	report(g, store.Report{Type: "progress", Text: "Running: " + hostile, Call: "1", Command: hostile})
 	report(g, store.Report{Type: "output", Call: "1", Text: hostile, Failed: true})
 	report(g, store.Report{Type: "plan", About: &store.About{Name: hostile, What: hostile, Helps: hostile, Story: "s", Try: "t"}, Tasks: []store.Draft{{Key: "a", Title: "A", Plain: hostile, Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}}, {Key: "b", Title: hostile, Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}, After: []string{"a"}}}})
+	newest := func() (id string) {
+		events, err := s.Events(0, 1000)
+		do(err)
+		for _, e := range events {
+			if e.Type == "plan" {
+				id = e.ID
+			}
+		}
+		return id
+	}
+	do(s.AcceptPlan(req(), 1, newest()))
 	g = next("worker")
 	do(s.Fail(g.Run, "lost", "quiet"))
 	do(s.Refused(g.Run, store.Report{Type: "handoff"}))
@@ -84,6 +95,19 @@ func history(t *testing.T) *store.Store {
 	for range 3 {
 		do(s.Fail(next("worker").Run, "failed", "crashed"))
 	}
+	changed, added := store.Draft{Key: "step-3", Title: hostile, Proof: hostile, Checks: []store.Command{{Name: hostile, Run: "true"}}}, store.Draft{Key: "c", Title: "C", Proof: "p", Checks: []store.Command{{Name: "n", Run: "true"}}}
+	do(s.Revise(req(), 1, hostile))
+	report(next("planner"), store.Report{Type: "plan", Text: hostile, Tasks: []store.Draft{changed}})
+	do(s.DeclinePlan(req(), 1, newest()))
+	do(s.Revise(req(), 1, "why?"))
+	report(next("planner"), store.Report{Type: "plan", Text: "because " + hostile})
+	do(s.Revise(req(), 1, "again"))
+	changed.After = []string{"step-2"}
+	report(next("planner"), store.Report{Type: "plan", Text: hostile, Tasks: []store.Draft{changed, added}, Asks: []store.Choice{{Question: hostile, Recommend: hostile}}})
+	do(s.AcceptPlan(req(), 1, newest()))
+	do(s.Revise(req(), 1, "without c"))
+	report(next("planner"), store.Report{Type: "plan", Text: hostile, Drop: []string{"step-7"}})
+	do(s.AcceptPlan(req(), 1, newest()))
 	do(s.Ask(req(), 1, hostile))
 	report(next("guide"), store.Report{Type: "reply", Text: "**bold " + hostile + "** and `code " + hostile + "`\n\n- one " + hostile + "\n\n```\n$ run " + hostile + "\n```\nThe end * of `it"})
 	do(s.Ask(req(), 1, "never answered"))
@@ -183,11 +207,11 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 				if strings.Count(dom, `class="stage"`) != 2 {
 					t.Error("two steps that wait for each other are not two stages")
 				}
-				if !strings.Contains(dom, "How it helps you") || !strings.Contains(dom, "Steps, 1 of 2 done") {
+				if !strings.Contains(dom, "How it helps you") || !strings.Contains(dom, "Steps, 1 of 2 done") || !strings.Contains(dom, "How the plan changed") {
 					t.Error("the plan is missing")
 				}
 			case "chat":
-				for _, want := range []string{"<b class=\"\">bold &lt;img", "<code class=\"\">code &lt;img", "$ run &lt;img", ">Copy</button>", "The end * of `it", "Stopped", "To everyone working: "} {
+				for _, want := range []string{"<b class=\"\">bold &lt;img", "<code class=\"\">code &lt;img", "$ run &lt;img", ">Copy</button>", "The end * of `it", "Stopped", "To everyone working: ", "To the planner: ", ">You kept the plan as it was<", ">✓ You accepted this<", ">left out<", ">different<", ">new<", "The other step stays as it is"} {
 					if !strings.Contains(dom, want) {
 						t.Errorf("%q is missing", want)
 					}

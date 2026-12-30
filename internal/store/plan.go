@@ -144,6 +144,9 @@ func stepID(key string) int64 {
 
 // plan records what a planner proposes. It must fit, whether or not it is accepted.
 func (t *tx) plan(e Event, h holding, r Report) error {
+	if r.Tasks == nil {
+		r.Tasks = []Draft{}
+	}
 	event := t.emit(e, body{"text": r.Text, "about": r.About, "tasks": r.Tasks, "drop": r.Drop, "asks": r.Asks[:min(len(r.Asks), maxAsks)]})
 	changes := len(r.Tasks)+len(r.Drop) > 0
 	if !changes && t.steps(h.goal) == "" {

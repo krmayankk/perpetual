@@ -5,11 +5,10 @@ What we decided to build, in this order, and why. [`UX.md`](UX.md) lists what is
 
 ## Next
 
-1. **Change the plan while it is being built.** Accept, reject or change a plan before work starts, and change it midway. Finished work stays. Whatever the planner wants to leave out is a short question: "I am leaving this out, OK?" Until then, a message to an agent cannot change the steps or their checks.
-2. **Ask for a change to a finished project.** Say it in the chat, and it becomes a new checked step. First try: `soup https://www.yahoo.com` should answer "Tell me what to look for, such as `h3`", and a crawl should show how far it is and list each match once.
-3. **An agent resolves conflicts.** Today, when two steps change the same lines, the later one is thrown away and done again. An agent should combine them, and the checks run on the result as always.
-4. **Fewer false stops.** The planner corrects its own contradictory checks. Heavy checks get more time. At the spending limit an agent waits instead of stopping.
-5. **One box without a choice.** You just type, and the harness works out whether it is a question, a message to an agent or a change to the plan. It shows what it understood before it acts.
+1. **Ask for a change to a finished project.** Say it in the chat, and it becomes a new checked step. Such a change goes through the planner and waits for an OK, as it does while a project is being built. First try: `soup https://www.yahoo.com` should answer "Tell me what to look for, such as `h3`", and a crawl should show how far it is and list each match once.
+2. **An agent resolves conflicts.** Today, when two steps change the same lines, the later one is thrown away and done again. An agent should combine them, and the checks run on the result as always.
+3. **Fewer false stops.** The planner corrects its own contradictory checks. Heavy checks get more time. At the spending limit an agent waits instead of stopping.
+4. **One box without a choice.** You just type, and the harness works out whether it is a question, a message to an agent or a change to the plan. It shows what it understood before it acts.
 
 ## Then
 

@@ -299,6 +299,56 @@ func TestClaudeCodeBuildsTheGoal(t *testing.T) {
 }
 
 // The real Claude Code hears the owner while a command is running, answers, and carries on in the same run.
+// Back and forth about the plan, with the real Claude Code. The made-up model leaves out what it is asked to.
+func TestClaudeCodeChangesThePlanWithTheOwner(t *testing.T) {
+	needClaude(t)
+	home := t.TempDir()
+	s := open(t, home)
+	must(t, s.DiscussGoal(store.Request{Source: "t", ID: "1"}, "Build a calculator"))
+	harness(t, home, "5ms", "--agents", "claude", "--provider", "fake", "--budget", "20")
+	plans := func() (out []store.Event) {
+		events, _ := s.Events(0, 1e6)
+		for _, e := range events {
+			if e.Type == "plan" {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	has := func(e store.Event, title string) bool { return strings.Contains(string(e.Body), `"title":"`+title) }
+	eventually(t, "a plan", time.Minute, func() bool { return len(plans()) == 1 })
+	must(t, s.Revise(store.Request{Source: "t", ID: "2"}, 1, "Leave out negative numbers"))
+	eventually(t, "another", time.Minute, func() bool { return len(plans()) == 2 })
+	p := plans()
+	if !has(p[0], "Handle negative numbers") || has(p[1], "Handle negative numbers") || !has(p[1], "Handle brackets") {
+		t.Fatalf("%s\n%s", p[0].Body, p[1].Body)
+	}
+	if r, _ := s.Runs("running"); len(r) != 0 {
+		t.Fatal("work started without an OK")
+	}
+	must(t, s.AcceptPlan(store.Request{Source: "t", ID: "3"}, 1, p[1].ID))
+	eventually(t, "a step is done", time.Minute, func() bool { return len(types(t, s, "task.verified")) > 0 })
+	must(t, s.Revise(store.Request{Source: "t", ID: "4"}, 1, "Leave out bad input"))
+	eventually(t, "a change", time.Minute, func() bool { return len(plans()) == 3 })
+	// The step may have been finished by now. Then there is only an answer.
+	if p := plans(); strings.Contains(string(p[2].Body), `"drop":["`) {
+		must(t, s.AcceptPlan(store.Request{Source: "t", ID: "5"}, 1, p[2].ID))
+	}
+	eventually(t, "the goal is achieved", time.Minute, func() bool { return achieved(t, s) })
+}
+
+func types(t *testing.T, s *store.Store, kind string) (out []store.Event) {
+	t.Helper()
+	events, err := s.Events(0, 1e6)
+	must(t, err)
+	for _, e := range events {
+		if e.Type == kind {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func TestAWorkerHearsTheOwnerWhileItWorks(t *testing.T) {
 	needClaude(t)
 	t.Setenv(claude.Login, "canary-login")
