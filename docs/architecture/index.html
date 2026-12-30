@@ -123,7 +123,7 @@
   <figure id="fig-chat"></figure>
   <h3>Telling an agent something while it works</h3>
   <figure id="fig-steer"></figure>
-  <p>What you say is one event, addressed to everyone on the goal or to one step. An agent is never interrupted: it reads the message between two commands, says in one sentence what it will do about it, and carries on in the same run, so nothing it knows is lost. "Has read this" is a receipt from the program that runs the agent, not a promise by the model that it will obey. Its work is still judged by the checks from the plan, which a message cannot change. If it cannot follow you and pass them as well, it stops and asks.</p>
+  <p>What you say is one event, addressed to everyone on the goal or to one step. An agent reads the message between two commands. If one is still running after 15 seconds it is stopped, so that no message waits for long. The agent then says in one sentence what it will do about it, and carries on in the same run, so nothing it knows is lost. "Has read this" is a receipt from the program that runs the agent, not a promise by the model that it will obey. Its work is still judged by the checks from the plan, which a message cannot change. If it cannot follow you and pass them as well, it stops and asks.</p>
   <p>A message that arrives in the last moment is read before the work is handed over. If the agent dies, the next one finds it in its brief.</p>
   <h3>Why a question is a task</h3>
   <p>We could have let the page call a model directly. As a task, a question gets what every task has: a sandbox, the spending limit, the stop button, a place in the record, and a second try after a crash. It never holds up the goal, because only the plan and its steps count towards finishing.</p>
@@ -320,6 +320,7 @@
     <tr><td>42</td><td>A check may take 10 minutes instead of 2, so good work does not fail for being slow to test</td></tr>
     <tr><td>43</td><td>A worker asks you when something outside its step is in the way, instead of digging into it</td></tr>
     <tr><td>44</td><td>Your terminal opens again by itself after a restart, and gets the newest files if you changed nothing</td></tr>
+    <tr><td>45</td><td>A message no longer waits for a long command: after 15 seconds the command is stopped, and the agent reads it</td></tr>
   </table></div>
   <p><b>Not built yet:</b> signed evidence and deploying. Unless you choose Claude Code, the agents follow a script. What they build is real, and so are the checks. <code>PLAN.md</code> has the full design.</p>
 </section>

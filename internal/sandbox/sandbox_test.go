@@ -427,6 +427,34 @@ func TestAWorkerHearsTheOwnerWhileItWorks(t *testing.T) {
 	}
 }
 
+// A message does not wait for a command that takes forever.
+func TestAMessageIsReadSoon(t *testing.T) {
+	needClaude(t)
+	home := t.TempDir()
+	s := open(t, home)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "Build a calculator "+fake.HangWord))
+	harness(t, home, "5ms", "--agents", "claude", "--provider", "fake", "--budget", "20")
+	find := func(kind, text string) (found store.Event) {
+		events, _ := s.Events(0, 1e6)
+		for _, e := range events {
+			if e.Type == kind && strings.Contains(string(e.Body), text) {
+				return e
+			}
+		}
+		return
+	}
+	eventually(t, "a command hangs", time.Minute, func() bool { return find("progress", "takes forever").Seq != 0 })
+	run := find("progress", "takes forever").Run
+	must(t, s.AddNote(store.Request{Source: "t", ID: "n"}, 1, 0, "What is going on?"))
+	start := time.Now()
+	eventually(t, "it reads the message", claude.Patience+15*time.Second, func() bool { return find("heard", "I did get your message").Run == run })
+	t.Log("read after", time.Since(start))
+	eventually(t, "the same worker finishes", 30*time.Second, func() bool { return find("handoff", "").Run == run })
+	if find("progress", "to read your message").Run != run {
+		t.Error("the owner does not see that a command was stopped")
+	}
+}
+
 func TestAWorkerThatStopsToAskKeepsItsFiles(t *testing.T) {
 	needClaude(t)
 	home := t.TempDir()

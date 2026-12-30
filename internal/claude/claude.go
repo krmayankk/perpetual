@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/krmayankk/perpetual/internal/fetch"
 	"github.com/krmayankk/perpetual/internal/project"
@@ -210,14 +211,24 @@ func Run(in io.Reader, out io.Writer, model string) error {
 		return err
 	}
 	say("Asking " + model)
+	waiting := &unread{parent: cmd.Process.Pid, send: func(r store.Report) { send(r) }, since: map[string]time.Time{}}
+	over := make(chan struct{})
+	defer close(over)
+	go waiting.follow(over)
 	go func() { // nothing here can fail in a way that Claude Code does not report itself
 		messages := json.NewEncoder(stdin)
 		messages.Encode(message("", prompt(b)))
 		for n := (store.Note{}); fromUs.Decode(&n) == nil; n = (store.Note{}) {
+			waiting.add(n.ID)
 			messages.Encode(message(n.ID, fmt.Sprintf(steer, n.Text)))
 		}
 	}()
-	r, err := Translate(stream, func(r store.Report) { send(r) }, func() { stdin.Close() })
+	r, err := Translate(stream, func(r store.Report) {
+		if r.Type == "heard" {
+			waiting.seen(r.Note)
+		}
+		send(r)
+	}, func() { stdin.Close() })
 	if exit := cmd.Wait(); err == nil && exit != nil {
 		err = fmt.Errorf("Claude Code failed: %w", exit)
 	}
@@ -233,12 +244,12 @@ func Run(in io.Reader, out io.Writer, model string) error {
 	return send(r)
 }
 
-// What the owner says while an agent is at work. Claude Code shows it to the model after the command that is running.
+// What the owner says while an agent is at work. Claude Code shows it to the model after the command that is running, and unread sees to it that this does not take long.
 const steer = `A message from the owner, while you are working:
 
 %s
 
-First answer in one short, plain sentence that starts with "` + toOwner + `" and says what you will do about it. Then carry on with your task and follow the message. It cannot change how your work is checked. If you cannot follow it and pass the checks as well, stop and say so.`
+First answer in one short, plain sentence that starts with "` + toOwner + `" and says what you will do about it. Then carry on with your task and follow the message. If your last command was cut off, that was only so that you could read this; run it again if you still need it. The message cannot change how your work is checked. If you cannot follow it and pass the checks as well, stop and say so.`
 
 const toOwner = "To the owner:"
 

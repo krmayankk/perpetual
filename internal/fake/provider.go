@@ -19,6 +19,9 @@ const PauseWord = "(ask me first)"
 // SlowWord in a goal makes the made-up model's commands take a few seconds, so that there is time to say something.
 const SlowWord = "(take your time)"
 
+// HangWord in a goal makes the first worker run a command that never ends by itself, until it gets a message.
+const HangWord = "(get stuck in a command)"
+
 func done() map[string]any {
 	return map[string]any{"outcome": "done", "changed": "The calculator does this now", "risk": "Only tried on one sum", "text": "", "problem": "", "need": "", "recommend": "", "details": ""}
 }
@@ -61,7 +64,9 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 			}
 		case strings.Contains(text, PauseWord) && strings.Contains(text, "Your task: "+plan[0].Title) && strings.Contains(text, "did not finish. Your copy"):
 			name, answer = "StructuredOutput", done() // without doing anything, so this needs the files of the one before
-		case !strings.Contains(text, `"type":"tool_result"`):
+		case strings.Contains(text, HangWord) && strings.Contains(text, "Your task: "+plan[0].Title) && !strings.Contains(text, "A message from the owner, while"):
+			name, answer = "Bash", map[string]any{"command": "echo this takes forever; sleep 100", "description": "Wait"}
+		case !strings.Contains(text, `"type":"tool_result"`) || strings.Contains(text, HangWord) && !strings.Contains(text, "fake-build"):
 			task, try := "", "first"
 			for _, d := range plan {
 				if strings.Contains(text, "Your task: "+d.Title) {
