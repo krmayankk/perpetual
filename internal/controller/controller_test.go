@@ -599,3 +599,18 @@ func TestTheNextWorkerCarriesOnFromTheFilesOfOneThatDied(t *testing.T) {
 		t.Errorf("the next worker was told %q", resumed)
 	}
 }
+
+// A plan can be right but for one detail. The next try gets the reason and the plan, and need not start over.
+func TestARefusedPlanGoesBackWithTheReason(t *testing.T) {
+	s := open(t, t.TempDir())
+	must(t, s.DiscussGoal(store.Request{Source: "t", ID: "1"}, "g"))
+	const task = `{"key":"a","title":"A","proof":"p","checks":[{"name":"c","run":"true"}]}`
+	start(t, s, []controller.Agent{{Name: "planner", Role: "planner", Command: []string{"/bin/bash", "-c", `read -r brief
+		if [[ $brief == *"there is no step"*"to drop"*"worth keeping"* ]]; then echo '{"type":"plan","text":"repaired","tasks":[` + task + `]}'
+		else echo '{"type":"plan","text":"worth keeping","tasks":[` + task + `],"drop":["step-99"]}'; fi; sleep 5`}}}, nil)
+	eventually(t, "the repaired plan arrives", func() bool {
+		events, err := s.Events(0, 1000)
+		must(t, err)
+		return slices.ContainsFunc(events, func(e store.Event) bool { return e.Type == "plan" && strings.Contains(string(e.Body), "repaired") })
+	})
+}

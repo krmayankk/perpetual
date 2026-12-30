@@ -215,7 +215,7 @@ func TestImpossibleChangesAreRefused(t *testing.T) {
 		"drops finished work":         {Drop: []string{"step-2"}},
 		"changes finished work":       {Tasks: []Draft{draft("step-2")}},
 		"drops what is not there":     {Drop: []string{"step-9"}},
-		"changes what is not there":   {Tasks: []Draft{draft("step-9")}},
+		"waits for what is not there": {Tasks: []Draft{draft("c", "step-9")}},
 		"drops the plan itself":       {Drop: []string{"step-1"}},
 		"goes in a circle":            {Tasks: []Draft{draft("c", "step-3"), draft("step-3", "c")}},
 		"waits for itself":            {Tasks: []Draft{draft("step-3", "step-3")}},
@@ -330,5 +330,33 @@ func TestAStoppedGoalStaysStopped(t *testing.T) {
 	must(t, s.Kill(req(), 1))
 	if err := s.Revise(req(), 1, "go on"); !errors.Is(err, ErrGone) {
 		t.Fatal(err)
+	}
+}
+
+// After 17 steps a planner calls the next one step-18. That is a new step, whatever else has the number 18.
+func TestAPlannerMayCountOn(t *testing.T) {
+	s, req := finished(t)
+	must(t, s.Revise(req(), 1, "more"))
+	p := next(t, s, "planner")
+	key := func(n int64) string { return stepKey(p.Task + n) }
+	accept(t, s, p, Report{Type: "plan", Text: "ok", Tasks: []Draft{draft(key(0), "step-3"), draft(key(1), key(0))}})
+	must(t, s.AcceptPlan(req(), 1, offerOf(t, s)))
+	for range 2 {
+		accept(t, s, next(t, s, "worker"), Report{Type: "handoff", Work: "w"})
+		accept(t, s, next(t, s, "verifier"), pass)
+	}
+	if state(t, s, "goal", 1) != "achieved" {
+		t.Fatal("the new steps were not built")
+	}
+}
+
+func TestARefusedPlanSaysWhy(t *testing.T) {
+	s, req := finished(t)
+	must(t, s.Revise(req(), 1, "more"))
+	p := next(t, s, "planner")
+	must(t, s.Explain(p.Run, "it did not fit"))
+	must(t, s.Fail(p.Run, "failed", "it did not fit"))
+	if again := next(t, s, "planner"); again.Brief.Finding != "it did not fit" {
+		t.Fatalf("%+v", again.Brief)
 	}
 }

@@ -363,6 +363,12 @@ func (c *Controller) listen(ctx context.Context, g *store.Grant, f *files, out i
 			c.Store.Refused(g.Run, r)
 			return "it lost its task"
 		case err != nil:
+			if errors.Is(err, store.ErrInvalid) && r.Type == "plan" { // it need not start over
+				sent, _ := json.Marshal(map[string]any{"text": r.Text, "about": r.About, "tasks": r.Tasks, "drop": r.Drop, "asks": r.Asks})
+				if err := c.Store.Explain(g.Run, fmt.Sprintf("%v\n\nThis is the plan that was refused. If the rest of it is right, repair it and send it again:\n\n%s", err, sent)); err != nil {
+					log.Print("controller: ", err)
+				}
+			}
 			return err.Error()
 		case r.Type == "look":
 			if err := c.look(ctx, g, f, r); err != nil {
