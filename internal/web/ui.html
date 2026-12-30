@@ -309,10 +309,20 @@ for (const [place, keys] of Object.entries(PLACES)) {
   if (keys.length > 1) for (const key of keys) { const v = btn("", TABS[key][0], () => go(key)); v.role = "tab"; v.dataset.tab = key; $("views").append(v); }
 }
 // Who is at work on this project, on every tab. One click shows what that agent is doing.
+// What an agent is doing, in plain words. The command itself is one click away.
+const plainly = says => {
+  if (!says) return "Reading its brief";
+  if (/^Asking /.test(says)) return "Thinking";
+  const c = /^Running: ([^]*)/.exec(says)?.[1]; if (!c) return says;
+  return /\b(go test|pytest|npm (run )?test|cargo test|unittest)\b/.test(c) ? "Running tests" : /\b(go (build|vet|run)|make|npm run build|cargo build)\b/.test(c) ? "Building it and trying it out"
+    : /^\s*(cd [^;&|\n]+(;|&&|\n)\s*)*(cat|sed -n|ls|head|tail|grep|rg|find|wc|git (log|status|show|diff))\b/.test(c) ? "Reading the files" : "Running a command";
+};
+// The planner's job for this goal, if it has one now.
+const planning = goal => [...tasks.values()].find(t => t.goal === goal && t.kind === "plan" && ["ready", "leased"].includes(t.state));
 function drawBusy() {
   const on = [...runs.values()].filter(r => r.goal === chosen && r.state === "running"); $("busy").hidden = !on.length;
   $("busy").replaceChildren(...on.map(r => {
-    const b = btn("", "", () => open({run: r.id}), whoSpan(r.agent), el("span", "small dim", "", since(r.at)), el("span", "small doing", r.says || "Reading its brief"));
+    const b = btn("", "", () => open({run: r.id}), whoSpan(r.agent), el("span", "small dim", "", since(r.at)), el("span", "small doing", plainly(r.says)));
     b.style.setProperty("--who", color(r.agent)); b.title = `${r.brief.task}\n${r.says}`; return b;
   }));
 }
@@ -353,7 +363,7 @@ function md(text) {
 const busyOn = goal => [...runs.values()].filter(r => r.goal === goal && r.state === "running" && /^(worker|planner)$/.test(r.brief.role));
 const after = e => [...runs.values()].some(r => r.goal === e.goal && /^(worker|planner)$/.test(r.brief.role) && r.at > e.at && (!e.task || r.task === e.task)); // someone started since, and has it in the brief
 function drawTo() {
-  const g = goals.get(chosen), planner = g && g.state !== "stopped" ? [["plan", g.state === "achieved" ? "The planner, to change or extend it" : "The planner, who changes the plan"]] : [], early = g?.offer || !stepsOf(chosen).length; // then the plan is what you talk about
+  const g = goals.get(chosen), planner = g && g.state !== "stopped" ? [["plan", g.state === "achieved" ? "The planner, to change or extend it" : "The planner, who changes the plan"]] : [], early = g?.offer || g?.state === "achieved" || planning(chosen) || !stepsOf(chosen).length; // then the plan is what you talk about
   const list = [...(early ? planner : []), ["guide", "The guide, who answers and changes nothing"], ...(early ? [] : planner), ...(g?.state === "active" ? [["0", "Everyone who works on it, now and later"]] : []), ...busyOn(chosen).filter(r => r.brief.role === "worker").map(r => [String(r.task), `${name(r.agent)}, busy with: ${r.brief.task}`])], key = chosen + JSON.stringify(list);
   if ($("to").dataset.for === key) return;
   const was = $("to").dataset.goal === String(chosen) && ($("to").dataset.picked || $("question").value.trim()) ? $("to").value : ""; if (!was) $("to").dataset.picked = ""; $("to").dataset.for = key; $("to").dataset.goal = chosen; $("to").replaceChildren(...list.map(([v, text]) => new Option(text, v)));
@@ -409,7 +419,7 @@ function drawChat(view) {
       if (done) mine("")(e, whoSpan("guide"), ...md(done.body.text));
       else if (job) mine("")(e, whoSpan("guide"), el("p", "dim", job.state === "leased" ? run?.says || "Reading your question" : job.state === "ready" ? "Waiting for its turn" : job.state === "blocked" ? "I could not answer. " + lastLine(job.why) : "Stopped"));
     }
-    if (e.type === "pages.saved") news(e, "dim", words(e));
+    if (e.type === "pages.saved") { const [saved, not] = words(e).split(" Not saved: "); news(e, "dim", saved + (not ? " See why the others were not." : "")); }
     if (e.type === "revise") e.actor === "human" ? mine("mine")(e, el("span", "dim small", "To the planner: "), b.text) : news(e, "dim", b.text);
     if (e.type === "plan") mine("")(e, whoSpan(e.actor), ...proposal(e));
     if (/^plan\.(accepted|declined)$/.test(e.type) && e.actor === "human") news(e, "good", words(e));
@@ -418,8 +428,9 @@ function drawChat(view) {
     if (e.type === "task.verified") built = true;
     if (e.type === "goal.stopped" || e.type === "goal.achieved" && built) { news(e, tone(e), words(e)); built = false; }
   }
-  const thinking = [...tasks.values()].find(t => t.goal === chosen && t.kind === "plan" && ["ready", "leased"].includes(t.state)), at = thinking && [...runs.values()].findLast(r => r.task === thinking.id && r.state === "running");
-  if (thinking) mine("")(null, whoSpan("planner"), el("p", "dim", at?.says || (halted ? "Waits until you let work in again" : "Is about to start")));
+  const thinking = planning(chosen), at = thinking && [...runs.values()].findLast(r => r.task === thinking.id && r.state === "running");
+  if (thinking) mine("")(null, whoSpan("planner"), el("span", "small dim", "", " ", at ? since(at.at) : ""), el("p", "", at ? plainly(at.says) : halted ? "Waits until you let work in again" : "Is about to start"),
+    el("p", "small dim", stepsOf(chosen).length ? "Its answer appears here. Nothing changes before you say OK." : "Its plan appears here."), ...(at ? [btn("link small", "Watch it work", () => open({run: at.id}))] : []));
   const active = goals.get(chosen).state === "active", ask = text => btn("", text, () => send({do: "ask", goal: chosen, text}));
   if (!halted) talk.append(el("div", "try", "", ask("What is going on?"), ask("What is this good for?"), active ? ask("What could go wrong?") : ask("How do I use it?"), ...(goals.get(chosen).state === "achieved" ? [btn("", "Change or extend it", () => reply(""))] : [])));
   view.append(talk);
@@ -505,7 +516,7 @@ function drawTeam(view) {
   const mid = b => lanes.indexOf(b.lane) * LANE + LANE / 2;
   for (const who of lanes) {
     const run = [...runs.values()].findLast(r => r.agent === who), busy = run?.state === "running", asked = [...tasks.values()].filter(t => t.state === "blocked").length + [...goals.values()].filter(g => g.offer).length;
-    const text = who === "human" ? (asked ? `${asked} waiting for you` : "Nothing needs you") : busy ? (run.goal !== chosen ? `Goal ${run.goal}: ` : "") + (run.says || "Reading its brief") : "Idle";
+    const text = who === "human" ? (asked ? `${asked} waiting for you` : "Nothing needs you") : busy ? (run.goal !== chosen ? `Goal ${run.goal}: ` : "") + plainly(run.says) : "Idle";
     const h = btn("head" + (busy ? " busy" : ""), "", () => who === "human" ? 0 : open({agent: who}), whoSpan(who), el("span", "now small " + (who === "human" && asked ? "bad" : "dim"), text));
     h.style.setProperty("--who", color(who)); h.title = text; heads.append(h);
     wide.append(el("div", "lane"));
@@ -580,7 +591,7 @@ function drawPlan(view) {
   const number = t => mine.indexOf(t) + 1, list = ts => ts.length > 1 ? "steps " + ts.slice(0, -1).join(", ") + " and " + ts.at(-1) : "step " + ts[0], done = mine.filter(t => t.state === "verified").length;
   const card = t => {
     const run = [...runs.values()].findLast(r => r.task === t.id && r.state === "running"), wait = (t.after || []).filter(id => tasks.get(id)?.state !== "verified").map(id => number(tasks.get(id)));
-    const now = run ? [el("div", "small", "", whoSpan(run.agent), ` ${run.brief.role === "verifier" ? "is checking it" : "is building it"}, for `, since(run.at)), ...(run.says ? [el("div", "small dim clip", run.says)] : []),
+    const now = run ? [el("div", "small", "", whoSpan(run.agent), ` ${run.brief.role === "verifier" ? "is checking it" : "is building it"}, for `, since(run.at)), ...(run.says ? [el("div", "small dim clip", plainly(run.says))] : []),
       ...(run.saved ? [el("div", "small", `So far: ${sizes(run.saved)} (${run.saved.files.slice(0, 3).map(f => f.path).join(", ")}${run.saved.count > 3 ? " and more" : ""})`)] : [])] : [];
     return trace(btn("step " + (t.state === "blocked" ? "asks" : run ? "active" : t.state), "", () => open(run ? {run: run.id} : {task: t.id}),
       el("span", "small " + (t.state === "verified" ? "good" : t.state === "blocked" ? "bad" : run ? "now" : "dim"), `${number(t)} · ` + 
@@ -589,6 +600,7 @@ function drawPlan(view) {
   };
   const bar = el("div", "progress"); bar.append(el("i")); bar.firstChild.style.width = 100 * done / mine.length + "%";
   view.append(el("h2", "", `Steps, ${done} of ${mine.length} done`), bar);
+  if (planning(chosen)) view.append(el("p", "", "The planner is working on what you asked for. New steps appear here once you accept its plan."));
   // While there is work left, what is finished steps aside.
   const over = stages.filter(ts => ts.every(t => t.state === "verified")), folded = g.state === "active" && over.length > 0 && !allSteps.has(chosen);
   if (folded) view.append(btn("link", `✓ ${list(over.flat().map(number)).replace(/^s/, "S")} ${over.flat().length > 1 ? "are" : "is"} done. Show`, () => { allSteps.add(chosen); draw(); }));
@@ -914,7 +926,7 @@ return drawTerminal;
 const called = g => g.name || g.text.split(/[\n.!?]/).find(l => l.trim())?.trim() || "Goal " + g.id;
 function standing(g) {
   const all = [...tasks.values()].filter(t => t.goal === g.id), w = stepsOf(g.id), done = w.filter(t => t.state === "verified").length;
-  const needs = all.some(t => t.state === "blocked") || !!g.offer, steps = w.length ? `${done} of ${w.length} steps` : g.offer ? "read the plan" : "planning";
+  const needs = all.some(t => t.state === "blocked") || !!g.offer, steps = planning(g.id) && w.length && done === w.length ? "planning your change" : w.length ? `${done} of ${w.length} steps` : g.offer ? "read the plan" : "planning";
   return {needs, busy: [...runs.values()].some(r => r.goal === g.id && r.state === "running"), tone: needs ? "bad" : {achieved: "good", stopped: "bad"}[g.state] || "dim",
     text: [needs ? "Needs you" : {achieved: "Done", stopped: "Stopped", active: "Working"}[g.state], ...(g.state === "achieved" ? [] : [steps]), ...(g.cost ? [money(g.cost)] : [])].join(" · ")};
 }
@@ -922,6 +934,7 @@ function spending() {
   const door = team.find(a => a.door)?.door;
   return !door ? "all scripted, " + money(spent) : door.free ? `${money(spent)} of made-up money used` : `${money(spent)} of ${money(limit)} used${team.some(a => a.secret) ? " (at list prices, on your subscription)" : ""}`;
 }
+let lastView = "";
 function draw() {
   const busy = [...runs.values()].filter(r => r.state === "running").length, stuck = [...tasks.values()].filter(t => t.state === "blocked").length + [...goals.values()].filter(g => g.offer).length;
   $("sum").textContent = `${busy} of ${team.length} agents working, ${team.some(a => a.sandbox) ? "each in its own sandbox" : "not sandboxed"}`;
@@ -946,7 +959,8 @@ function draw() {
   }
   if (!goals.size) $("goals").append(el("p", "dim", "Nothing yet. Start with New goal and watch the team pick it up."));
   drawTabs(); drawBusy();
-  const view = $("view"), stick = ["conversation", "chat"].includes(tab) && view.scrollHeight - view.scrollTop - view.clientHeight < 60, top = view.scrollTop;
+  // Another tab or project opens at its own start, or at the newest message, not where the last one was scrolled to.
+  const view = $("view"), fresh = lastView !== tab + chosen, stick = ["conversation", "chat"].includes(tab) && (fresh || view.scrollHeight - view.scrollTop - view.clientHeight < 60), top = fresh ? 0 : view.scrollTop; lastView = tab + chosen;
   const focus = document.activeElement?.closest("#view") && [...view.querySelectorAll("button, input, select, tr")].indexOf(document.activeElement);
   view.replaceChildren(); TABS[tab][1](view);
   view.scrollTop = stick ? view.scrollHeight : top;
