@@ -17,20 +17,26 @@ type Choice struct {
 	Recommend string `json:"recommend"` // what the plan does now
 }
 
-// Revise tells the planner what should be different, or asks it something. It answers with a plan.
+// Revise tells the planner what should be different, or asks it something. It answers with a plan. A finished goal
+// opens again for this, and is finished again once the change is built or turned down.
 func (s *Store) Revise(r Request, goal int64, text string) error {
 	return s.once(r, func(t *tx) (string, error) {
 		if t.halted() {
 			return "", ErrHalted
 		}
 		var state string
-		if !t.get(`SELECT state FROM goal WHERE id = ?`, []any{goal}, &state) || state != "active" {
+		if !t.get(`SELECT state FROM goal WHERE id = ?`, []any{goal}, &state) || state == "stopped" {
 			return "", ErrGone
 		}
 		if strings.TrimSpace(text) == "" {
 			return "", fmt.Errorf("%w: say what should be different", ErrInvalid)
 		}
-		return t.revise(goal, "human", text), nil
+		event := t.revise(goal, "human", text)
+		if state == "achieved" {
+			t.do(`UPDATE goal SET state = 'active' WHERE id = ?`, goal)
+			t.emit(Event{Type: "goal.reopened", Actor: "controller", Recipient: "human", Goal: goal, Cause: event}, body{})
+		}
+		return event, nil
 	})
 }
 

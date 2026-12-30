@@ -35,7 +35,7 @@ Its first try at negative numbers crashes, so you can see the verifier send it b
 
 | Where | Shows |
 | --- | --- |
-| **Chat** | Agree on the plan, and change it while it is built. Ask anything about a goal, such as "what is going on?" or "how do I use it?". The guide answers, and can run what was built. Or tell the agents what should be different: they hear it while they work, and answer |
+| **Chat** | Agree on the plan, and change it while it is built or after it is finished. Ask anything about a goal, such as "what is going on?" or "how do I use it?". The guide answers, and can run what was built. Or tell the agents what should be different: they hear it while they work, and answer |
 | **Work** | A lane for you and each agent, with an arrow for every handover. Below it the steps in stages: how far each is, who is on it, and how the plan changed. Point at a step to follow it |
 | **Result** | |
 | Files | What was built and passed its checks |

@@ -248,3 +248,87 @@ func TestPlansFromOlderDataCanBeChanged(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func finished(t *testing.T) (*Store, func() Request) {
+	s, req := discussed(t)
+	for range 2 {
+		accept(t, s, next(t, s, "worker"), Report{Type: "handoff", Work: "w"})
+		accept(t, s, next(t, s, "verifier"), pass)
+	}
+	if got := state(t, s, "goal", 1); got != "achieved" {
+		t.Fatal(got)
+	}
+	return s, req
+}
+
+func TestAFinishedProjectCanBeExtended(t *testing.T) {
+	s, req := finished(t)
+	must(t, s.Revise(req(), 1, "add c"))
+	p := next(t, s, "planner")
+	if p.Head != "v" || strings.Count(p.Brief.Steps, "[done") != 2 || p.Brief.Offer != "" {
+		t.Fatalf("the planner cannot see what is there: %+v", p)
+	}
+	accept(t, s, p, Report{Type: "plan", Text: "ok", Tasks: []Draft{draft("c", "step-3")}})
+	if g, _ := s.Next("w", "worker", time.Minute); g != nil {
+		t.Fatal("work started without an OK")
+	}
+	must(t, s.AcceptPlan(req(), 1, offerOf(t, s)))
+	w := next(t, s, "worker")
+	if w.Head != "v" || len(w.Brief.Keep) != 2 {
+		t.Fatalf("it does not build on what was finished, or may break it: %+v", w)
+	}
+	accept(t, s, w, Report{Type: "handoff", Work: "w"})
+	accept(t, s, next(t, s, "verifier"), pass)
+	if state(t, s, "goal", 1) != "achieved" || kinds(t, s, "goal.achieved") != 2 {
+		t.Fatal("it is not finished again")
+	}
+}
+
+func TestAFinishedProjectStaysFinishedWithoutAChange(t *testing.T) {
+	for _, how := range []string{"only a question", "turned down", "stopped while planning", "stopped while building", "everything stopped"} {
+		s, req := finished(t)
+		must(t, s.Revise(req(), 1, "x"))
+		p := next(t, s, "planner")
+		change := Report{Type: "plan", Text: "ok", Tasks: []Draft{draft("c")}}
+		switch how {
+		case "only a question":
+			accept(t, s, p, Report{Type: "plan", Text: "because"})
+		case "turned down":
+			accept(t, s, p, change)
+			must(t, s.DeclinePlan(req(), 1, offerOf(t, s)))
+		case "stopped while planning":
+			must(t, s.Kill(req(), 1))
+		default:
+			accept(t, s, p, change)
+			must(t, s.AcceptPlan(req(), 1, offerOf(t, s)))
+			w := next(t, s, "worker")
+			if how == "everything stopped" {
+				must(t, s.Kill(req(), 0))
+				must(t, s.Release(req()))
+			} else {
+				must(t, s.Kill(req(), 1))
+			}
+			if _, err := s.Accept(w.Run, w.Fence, Report{Type: "handoff", Work: "w"}); !errors.Is(err, ErrStale) {
+				t.Fatal(how, "work arrived after the stop:", err)
+			}
+		}
+		if got := state(t, s, "goal", 1); got != "achieved" || state(t, s, "task", 3) != "verified" {
+			t.Fatal(how, got)
+		}
+		for _, role := range []string{"planner", "worker", "verifier"} {
+			if g, _ := s.Next("x", role, time.Minute); g != nil {
+				t.Fatal(how, "there is still something to do for the", role)
+			}
+		}
+		must(t, s.Revise(req(), 1, "again")) // and it can be changed later
+		next(t, s, "planner")
+	}
+}
+
+func TestAStoppedGoalStaysStopped(t *testing.T) {
+	s, req := discussed(t)
+	must(t, s.Kill(req(), 1))
+	if err := s.Revise(req(), 1, "go on"); !errors.Is(err, ErrGone) {
+		t.Fatal(err)
+	}
+}
