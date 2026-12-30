@@ -34,7 +34,7 @@ Its first try at negative numbers crashes, so you can see the verifier send it b
 
 | View | Shows |
 | --- | --- |
-| Chat | Ask anything about a goal, such as "what is going on?" or "how do I use it?". The guide answers, and can run what was built |
+| Chat | Ask anything about a goal, such as "what is going on?" or "how do I use it?". The guide answers, and can run what was built. Or tell the agents what should be different: they hear it while they work, and answer |
 | Team | A lane for you and each agent, with an arrow for every handover. Point at a task to follow it |
 | Conversation | Who said what to whom, in plain words |
 | Plan | What is being built, how it helps you, and how far it is |
