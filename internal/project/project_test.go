@@ -166,3 +166,78 @@ func TestUnfinishedWorkIsSavedAsItChanges(t *testing.T) {
 		}
 	}
 }
+
+// A copy that nobody touched follows the project. Whatever its owner did in it stays.
+func TestACopyIsRefreshedOnlyIfNobodyTouchedIt(t *testing.T) {
+	p := Open(t.TempDir())
+	start, err := p.Start(1)
+	must(t, err)
+	one, err := p.Add(1, start, map[string][]byte{"a": []byte("1"), "gone": []byte("x"), ".gitignore": []byte("built\n")}, "one")
+	must(t, err)
+	two, err := p.Apply(1, one, []byte("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-1\n\\ No newline at end of file\n+2\n\\ No newline at end of file\n"+
+		"diff --git a/gone b/gone\ndeleted file mode 100644\n--- a/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n\\ No newline at end of file\n"), "two")
+	must(t, err)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if _, err := run(dir, append([]string{"-c", "user.name=x", "-c", "user.email=x@x"}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		must(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o700))
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	for name, c := range map[string]struct {
+		touch func(dir string)
+		want  bool
+	}{
+		"untouched":   {func(string) {}, true},
+		"built":       {func(d string) { write(d, "built", "b") }, true},
+		"same again":  {func(d string) { write(d, "a", "1") }, true},
+		"changed":     {func(d string) { write(d, "a", "mine") }, false},
+		"new file":    {func(d string) { write(d, "mine", "m") }, false},
+		"deleted":     {func(d string) { os.Remove(filepath.Join(d, "a")) }, false},
+		"stashed":     {func(d string) { write(d, "a", "mine"); git(d, "stash") }, false},
+		"on a branch": {func(d string) { git(d, "branch", "mine") }, false},
+		"a trap": {func(d string) {
+			write(d, "trap", "#!/bin/sh\ntouch "+ran+"\n")
+			git(d, "config", "core.fsmonitor", filepath.Join(d, "trap"))
+			git(d, "config", "filter.x.clean", filepath.Join(d, "trap"))
+			write(d, ".git/info/attributes", "* filter=x\n")
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "copy")
+			must(t, p.Checkout(1, one, dir))
+			c.touch(dir)
+			os.Remove(ran) // preparing the trap may have set it off
+			before, _ := os.ReadFile(filepath.Join(dir, "a"))
+			done, err := p.Refresh(1, one, two, dir)
+			if err != nil || done != c.want {
+				t.Fatal(done, err)
+			}
+			if _, err := os.Stat(ran); err == nil {
+				t.Fatal("a program from the copy ran outside the sandbox")
+			}
+			after, _ := os.ReadFile(filepath.Join(dir, "a"))
+			if !done && string(after) != string(before) || done && string(after) != "2" {
+				t.Fatalf("%q became %q", before, after)
+			}
+			if done {
+				if out, err := run(dir, "status", "--porcelain"); err != nil || len(out) > 0 {
+					t.Fatalf("%s %v", out, err)
+				}
+				if _, err := os.Stat(filepath.Join(dir, "gone")); err == nil {
+					t.Fatal("a file that the project no longer has is still there")
+				}
+				if again, err := p.Refresh(1, two, two, dir); err != nil || !again {
+					t.Fatal("it cannot be refreshed twice", err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(dir, "built")); name == "built" && err != nil {
+				t.Fatal("the built program is gone")
+			}
+		})
+	}
+}

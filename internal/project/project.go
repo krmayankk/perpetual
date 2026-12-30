@@ -24,7 +24,12 @@ type Projects struct{ dir string }
 
 var ErrBadPatch = errors.New("the handed over changes cannot be used")
 
-func Open(home string) *Projects { return &Projects{filepath.Join(home, "projects")} }
+func Open(home string) *Projects {
+	if full, err := filepath.Abs(home); err == nil { // git runs in other folders too
+		home = full
+	}
+	return &Projects{filepath.Join(home, "projects")}
+}
 
 // Path is where the goal's repository is. Its main branch holds verified work only.
 func (p *Projects) Path(goal int64) string { return filepath.Join(p.dir, fmt.Sprint(goal)+".git") }
@@ -263,6 +268,59 @@ func (p *Projects) Checkout(goal int64, commit, dir string) error {
 		return err
 	}
 	return os.Rename(files, dir)
+}
+
+// Refresh brings a copy that Checkout made of commit old to a newer commit, if its owner changed nothing in it. Files that
+// git ignores, such as a built program, stay.
+//
+// Programs in a sandbox can write to the copy, also to its .git. So git never runs with the copy's own settings here,
+// which could make it start a program outside the sandbox.
+func (p *Projects) Refresh(goal int64, old, commit, dir string) (done bool, err error) {
+	if !onlyMain(filepath.Join(dir, ".git"), old) {
+		return false, nil
+	}
+	making, err := os.MkdirTemp(filepath.Dir(dir), ".making-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(making)
+	in := func(args ...string) ([]byte, error) {
+		return p.git(goal, nil, []string{"GIT_INDEX_FILE=" + filepath.Join(making, "index")}, append([]string{"-C", dir, "--work-tree", dir}, args...)...)
+	}
+	if _, err := in("read-tree", old); err != nil {
+		return false, err
+	}
+	in("update-index", "-q", "--refresh") // so that the next one only looks at files that may be different
+	if _, err := in("diff-files", "--quiet"); err != nil {
+		return false, nil // they are
+	}
+	if more, err := in("ls-files", "--others", "--exclude-standard"); err != nil || len(more) > 0 {
+		return false, err
+	}
+	fresh := filepath.Join(making, "fresh")
+	if err := p.Checkout(goal, commit, fresh); err != nil {
+		return false, err
+	}
+	if _, err := in("read-tree", "-m", "-u", old, commit); err != nil {
+		return false, nil // such as a new file where an ignored one is
+	}
+	if err := os.Rename(filepath.Join(dir, ".git"), filepath.Join(making, "was")); err != nil {
+		return false, err
+	}
+	return true, os.Rename(filepath.Join(fresh, ".git"), filepath.Join(dir, ".git"))
+}
+
+// onlyMain says whether a repository holds nothing but the one commit it began with.
+func onlyMain(git, commit string) bool {
+	read := func(name string) string {
+		b, _ := os.ReadFile(filepath.Join(git, name))
+		return strings.TrimSpace(string(b))
+	}
+	heads, err := os.ReadDir(filepath.Join(git, "refs", "heads"))
+	_, stash := os.Lstat(filepath.Join(git, "refs", "stash"))
+	_, packed := os.Lstat(filepath.Join(git, "packed-refs"))
+	return err == nil && len(heads) == 1 && read("HEAD") == "ref: refs/heads/main" && read("refs/heads/main") == commit &&
+		errors.Is(stash, os.ErrNotExist) && errors.Is(packed, os.ErrNotExist)
 }
 
 // Publish points main at verified work, so that anyone can clone it.
