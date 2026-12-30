@@ -41,7 +41,13 @@ func Agent(in io.Reader, out io.Writer, box *sandbox.Sandbox) error {
 		return errors.New("this task was planned without checks")
 	}
 	enc := json.NewEncoder(out)
-	say := func(text string) { enc.Encode(store.Report{Type: "progress", Text: text}) }
+	var line sync.Mutex
+	say := func(text string) {
+		line.Lock()
+		defer line.Unlock()
+		enc.Encode(store.Report{Type: "progress", Text: text})
+	}
+	over, mu := 0, sync.Mutex{}
 	all := append(b.Checks, b.Keep...)
 	verdict := store.Report{Type: "verdict", Pass: true, Checks: make([]store.Check, len(all))}
 	errs := make([]error, len(all))
@@ -49,7 +55,7 @@ func Agent(in io.Reader, out io.Writer, box *sandbox.Sandbox) error {
 	free := make(chan struct{}, atOnce)
 	for i, c := range all {
 		if i == len(b.Checks) {
-			say(fmt.Sprintf("Making sure that finished work still passes: %d checks", len(b.Keep)))
+			say(fmt.Sprintf("Making sure that finished work still passes: %d more checks", len(b.Keep)))
 		}
 		if i < len(b.Checks) {
 			say(fmt.Sprintf("Check %d of %d: %s", i+1, len(b.Checks), c.Name))
@@ -59,6 +65,11 @@ func Agent(in io.Reader, out io.Writer, box *sandbox.Sandbox) error {
 			defer func() { <-free }()
 			ok, output, err := one(box, c.Run)
 			verdict.Checks[i], errs[i] = store.Check{Name: c.Name, OK: ok, Output: output}, err
+			mu.Lock()
+			defer mu.Unlock()
+			if over++; over < len(all) {
+				say(fmt.Sprintf("%d of %d checks are done. %s: %s", over, len(all), map[bool]string{true: "Passed", false: "Did not pass"}[ok], c.Name))
+			}
 		})
 	}
 	wg.Wait()

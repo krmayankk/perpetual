@@ -55,6 +55,9 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 			name, answer = "Bash", map[string]any{"command": "ls; [ ! -e calc.py ] || python3 calc.py '2 + 3 * 4'", "description": "Try it"}
 			if strings.Contains(text, `"type":"tool_result"`) {
 				name, answer = "StructuredOutput", map[string]any{"answer": "I am a made-up model, so this answer is too. I really ran `python3 calc.py '2 + 3 * 4'` if it exists already."}
+				if strings.Contains(text, "It is passed on word for word") {
+					answer["to"] = ""
+				}
 			}
 		case strings.Contains(text, PauseWord) && strings.Contains(text, "Your task: "+plan[0].Title) && strings.Contains(text, "did not finish. Your copy"):
 			name, answer = "StructuredOutput", done() // without doing anything, so this needs the files of the one before

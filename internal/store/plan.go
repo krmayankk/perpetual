@@ -32,17 +32,23 @@ func (s *Store) Revise(r Request, goal int64, text string) error {
 		if strings.TrimSpace(text) == "" {
 			return "", fmt.Errorf("%w: say what should be different", ErrInvalid)
 		}
-		event := t.revise(goal, "human", text)
-		if state == "achieved" {
-			t.do(`UPDATE goal SET state = 'active' WHERE id = ?`, goal)
-			t.emit(Event{Type: "goal.reopened", Actor: "controller", Recipient: "human", Goal: goal, Cause: event}, body{})
-		}
-		return event, nil
+		return t.wish(goal, text, ""), nil
 	})
 }
 
-func (t *tx) revise(goal int64, actor, text string) string {
-	e, b := Event{Type: "revise", Actor: actor, Recipient: "planner", Goal: goal}, body{"text": text}
+// wish gives the owner's words to the planner, whether or not the goal is finished.
+func (t *tx) wish(goal int64, text, cause string) string {
+	event := t.revise(goal, "human", text, cause)
+	var state string
+	if t.get(`SELECT state FROM goal WHERE id = ?`, []any{goal}, &state); state == "achieved" {
+		t.do(`UPDATE goal SET state = 'active' WHERE id = ?`, goal)
+		t.emit(Event{Type: "goal.reopened", Actor: "controller", Recipient: "human", Goal: goal, Cause: event}, body{})
+	}
+	return event
+}
+
+func (t *tx) revise(goal int64, actor, text, cause string) string {
+	e, b := Event{Type: "revise", Actor: actor, Recipient: "planner", Goal: goal, Cause: cause}, body{"text": text}
 	var state string
 	busy := t.get(`SELECT id, state FROM task WHERE goal = ? AND kind = 'plan' AND state IN ('ready', 'leased', 'blocked')`, []any{goal}, &e.Task, &state)
 	if state == "blocked" { // it waited for the owner, who has now spoken
@@ -82,7 +88,7 @@ func (s *Store) AcceptPlan(r Request, goal int64, plan string) error {
 			}
 		}
 		if done != "" {
-			return t.revise(goal, "controller", "The owner accepted your last plan, but steps it changes or drops were finished meanwhile:"+done+" Make it again for how things are now."), nil
+			return t.revise(goal, "controller", "The owner accepted your last plan, but steps it changes or drops were finished meanwhile:"+done+" Make it again for how things are now.", ""), nil
 		}
 		return t.accept(goal, "human", plan, p)
 	})
@@ -179,7 +185,7 @@ func (t *tx) plan(e Event, h holding, r Report) error {
 	t.settle(h.task, "verified", event)
 	t.endRun(e.Run, "succeeded", "", event)
 	if late {
-		t.revise(h.goal, "controller", "A step that your last plan changes or drops was finished meanwhile. Make the plan again for how things are now.")
+		t.revise(h.goal, "controller", "A step that your last plan changes or drops was finished meanwhile. Make the plan again for how things are now.", "")
 		return t.err
 	}
 	// Something the owner said in the last moment, which this planner has not read.

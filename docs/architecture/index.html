@@ -131,7 +131,7 @@
   <p>The state of every step, the last things the working agents said, your last questions, and the files that passed their checks. It gets a copy of those files, so it can run the program and show you what really came out. The copy is thrown away.</p>
   <h3>What it does not do</h3>
   <ul>
-    <li>It cannot change the plan, the files or the limit. To change the plan, choose the planner instead of the guide, next to "To".</li>
+    <li>It cannot change the plan, the files or the limit. If you type something it cannot settle by answering, it passes your message on, word for word: to the planner if you want something changed, or to the workers if it is a hint. A changed plan still waits for your OK. It can pass on only what you typed yourself.</li>
     <li>It sees the state from when it starts to answer, and does not follow along after that.</li>
     <li>It is a model, so it can be wrong. What decides that a step is done is still the checks.</li>
   </ul>
@@ -316,6 +316,7 @@
     <tr><td>35</td><td>A finished project can be changed and extended</td></tr>
     <tr><td>37</td><td>Output of a command, and what an agent writes, appear while they are being made. These pieces are only shown. The record gets the complete ones</td></tr>
     <tr><td>38</td><td>A plan that is refused goes back to the planner with the reason and the plan itself, and the chat says so</td></tr>
+    <tr><td>41</td><td>One box for everything you say. The guide answers it, or passes it on to whoever can do something about it</td></tr>
   </table></div>
   <p><b>Not built yet:</b> signed evidence and deploying. Unless you choose Claude Code, the agents follow a script. What they build is real, and so are the checks. <code>PLAN.md</code> has the full design.</p>
 </section>

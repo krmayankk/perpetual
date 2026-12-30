@@ -34,6 +34,9 @@ func (t *tx) status(goal int64) string {
 	t.get(`SELECT state FROM goal WHERE id = ?`, []any{goal}, &state)
 	t.get(`SELECT coalesce(sum(s.micros), 0) FROM spend s JOIN run r ON r.id = s.run JOIN task k ON k.id = r.task WHERE k.goal = ?`, []any{goal}, &micros)
 	fmt.Fprintf(&b, "The goal is %s. $%.2f is used or set aside for it, at list prices.\n", state, dollars(micros))
+	if t.get(`SELECT 1 FROM goal WHERE id = ? AND auto = 1`, []any{goal}, new(int)) {
+		b.WriteString("The owner chose that plans, and changes to them, count at once, without their OK.\n")
+	}
 	if t.get(`SELECT body FROM event WHERE goal = ? AND type = 'plan' AND json_array_length(body, '$.tasks') > 0 ORDER BY seq DESC LIMIT 1`, []any{goal}, &plan) {
 		var p struct {
 			Text  string

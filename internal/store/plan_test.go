@@ -360,3 +360,52 @@ func TestARefusedPlanSaysWhy(t *testing.T) {
 		t.Fatalf("%+v", again.Brief)
 	}
 }
+
+// You type, and it reaches whoever can do something about it, word for word.
+func TestAMessageFindsItsWay(t *testing.T) {
+	last := func(s *Store, kind string) (e Event) {
+		events, err := s.Events(0, 1e6)
+		must(t, err)
+		for _, x := range events {
+			if x.Type == kind {
+				e = x
+			}
+		}
+		return e
+	}
+	s, req := finished(t)
+	must(t, s.Say(req(), 1, "add c"))
+	g := next(t, s, "guide")
+	if !g.Brief.Route || g.Brief.Question != "add c" {
+		t.Fatalf("%+v", g.Brief)
+	}
+	if _, err := s.Accept(g.Run, g.Fence, Report{Type: "reply", Text: "ok", To: "workers"}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("a hint for a finished project: ", err)
+	}
+	accept(t, s, g, Report{Type: "reply", Text: "The planner has it", To: "planner"})
+	if e := last(s, "revise"); e.Actor != "human" || !strings.Contains(string(e.Body), `"text":"add c"`) || state(t, s, "goal", 1) != "active" {
+		t.Fatalf("%+v %s", e, e.Body)
+	}
+	if p := next(t, s, "planner"); !strings.Contains(strings.Join(p.Brief.Talk, "\n"), "add c") {
+		t.Fatalf("%+v", p.Brief)
+	}
+	must(t, s.Say(req(), 1, "use short names"))
+	accept(t, s, next(t, s, "guide"), Report{Type: "reply", Text: "They have it", To: "workers"})
+	if e := last(s, "note"); !strings.Contains(string(e.Body), "use short names") {
+		t.Fatalf("%s", e.Body)
+	}
+}
+
+// A guide cannot start anything with a plain question, whatever it has read.
+func TestOnlyAMessageOfThatKindIsPassedOn(t *testing.T) {
+	s, req := finished(t)
+	must(t, s.Ask(req(), 1, "how?"))
+	g := next(t, s, "guide")
+	if _, err := s.Accept(g.Run, g.Fence, Report{Type: "reply", Text: "x", To: "planner"}); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+	must(t, s.Kill(req(), 1))
+	if state(t, s, "goal", 1) != "achieved" || kinds(t, s, "revise") != 0 {
+		t.Fatal("something was started")
+	}
+}

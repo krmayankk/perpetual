@@ -140,6 +140,8 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 			err = s.DeclinePlan(req, c.Goal, c.Plan)
 		case "ask":
 			err = s.Ask(req, c.Goal, c.Text)
+		case "say":
+			err = s.Say(req, c.Goal, c.Text)
 		case "note":
 			err = s.AddNote(req, c.Goal, c.Task, c.Text)
 		case "answer":
