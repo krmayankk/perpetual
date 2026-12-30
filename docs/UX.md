@@ -14,8 +14,6 @@ and whether anything needs them. They never need a terminal or the raw record to
 | 3 | The planner guesses what you want | It goes back and forth with you, using concrete examples, before anything is built |
 | 4 | A plan cannot be accepted, rejected or changed | It can, also while it is being built |
 | 6 | The list of projects shows name, state, cost and last activity, but not what is published or what it is for | A home page that shows this for all of them |
-| 7 | Opening an agent shows the whole goal again, as a wall of text | What it is doing now comes first. What it was told is folded away |
-| 8 | An agent's work is a list of blue lines, with commands squeezed into one paragraph and cut off | It reads like a terminal: each command, its output, and in plain words what it is for, following along live |
 | 9 | During planning, which can take many minutes, the page says only "working out the tasks" | It says what the planner has learned and decided so far |
 | 12 | A page left open during an upgrade stays old and does not say so | It reloads itself, or says that it is out of date |
 | 14 | A check that contradicts the plan stops the work and lands on you | The planner corrects its own mistake, and tells you |
@@ -28,6 +26,7 @@ and whether anything needs them. They never need a terminal or the raw record to
 | What happened | Fixed by |
 | --- | --- |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |
+| Opening an agent showed the whole goal again, and its work was a list of cut-off lines without any output | #32 |
 | The timeline was one click further away, and who is doing what could be seen in one place only | #31 |
 | Nine tabs of equal weight, two of which sounded like a chat, and the steps were one flat list | #29 |
 | "Plan the work" looked like the plan, but showed the goal | #29 |

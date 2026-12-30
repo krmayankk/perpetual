@@ -119,6 +119,10 @@
   .scroll { overflow-x: auto; }
 
   #drawer { position: fixed; inset: 0 0 0 auto; width: min(500px, 100vw); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -8px 0 30px #0003; padding: 16px 20px 40px; overflow-y: auto; z-index: 5; }
+  #drawer form.row input { flex: 1; min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--raise); } #drawer.wider { width: min(860px, 100vw); } #drawer summary { cursor: pointer; } #drawer summary h2 { display: inline; }
+  .watch { background: #11161c; color: #e4eaf0; border-radius: 9px; padding: 12px 14px; height: 60vh; overflow: auto; margin: 10px 0 14px; } .watch pre { background: none; border: 0; padding: 0; margin: 0 0 8px; max-height: none; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 ui-monospace, monospace; color: inherit; }
+  .watch .ran { color: #6fd3e8; } .watch .out { color: #aab6c2; padding-left: 14px; } .watch .bad { color: #ff9d94; } .watch .did { color: #7f8c99; } .watch .you { color: #ffd479; } .watch .end { border-top: 1px solid #34404c; padding-top: 8px; } .watch .end.good { color: #7fdc9f; }
+  @media (prefers-reduced-motion: no-preference) { .cursor { animation: blink 1s steps(2) infinite; } @keyframes blink { 50% { opacity: 0; } } }
   #drawer[hidden] { display: none; } #drawer h2 { margin-top: 20px; } #drawer h2:first-of-type { margin-top: 4px; }
   .link { border: 0; background: none; padding: 2px 0; color: var(--accent); text-align: left; display: block; } .link:hover { text-decoration: underline; background: none; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 8px 0; } dt { color: var(--dim); } dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -229,6 +233,7 @@ function words(e) {
     case "task.stopped": return `Stopped: ${title}`;
     case "model.called": return b.note ? `Model call: ${b.note} (${money(b.micros)})` : `Asked ${b.model}: ${(b.input + b.cache_write + b.cache_read).toLocaleString()} tokens in, ${b.output.toLocaleString()} out, ${money(b.micros)}`;
     case "note": return `${e.task ? `About "${title}"` : "To everyone working"}: ${b.text}`;
+    case "output": return `${b.failed ? "It failed" : "It printed"}: ${lastLine(b.text) || "nothing"}`;
     case "heard": return b.text || "I have read your message";
     case "answer": return "Answer: " + b.text;
     case "stuck": return `I'm stuck. ${b.problem ? b.problem + ". " : ""}${b.text} ${b.need}`;
@@ -619,12 +624,42 @@ function open(what) { drawer = what; remember(); drawDrawer(); if (what) $("draw
 const remember = () => history.replaceState(null, "", "#" + [tab, ...(drawer ? Object.entries(drawer)[0] : [])].join("/"));
 const facts = pairs => { const d = el("dl"); for (const [k, v] of pairs) if (v) d.append(el("dt", "", k), el("dd", "", v)); return d; };
 let drawn = "";
+// Parts that are folded away until you want them, and stay as you left them.
+const unfolded = new Set;
+function folded(key, title, inside) {
+  const d = el("details"), on = unfolded.has(key); d.append(el("summary", "", "", el("h2", "", title)), ...(on ? inside() : [])); d.open = on;
+  d.firstChild.onclick = e => { e.preventDefault(); on ? unfolded.delete(key) : unfolded.add(key); drawn = ""; drawDrawer(); };
+  return d;
+}
+// What an agent does, as it would look in its terminal: its thoughts, each command, and what that printed.
+function watch(r) {
+  const box = el("div", "watch"); box.tabIndex = 0; box.setAttribute("role", "log"); box.setAttribute("aria-label", "What it does");
+  const heardBy = new Set(events.filter(e => e.type === "heard" && e.run === r.id).map(e => e.cause)), waits = e => r.state === "running" && e.goal === r.goal && (!e.task || e.task === r.task) && e.at > r.at, put = (cls, text) => box.append(el("pre", cls, text));
+  for (const e of events) {
+    const b = e.body; if (e.type === "note" && (heardBy.has(e.id) || waits(e))) put("you", `You: ${b.text}${heardBy.has(e.id) ? "" : "   (it will see this when its command has finished)"}`);
+    if (e.run !== r.id) continue;
+    if (e.type === "progress") { const ran = b.command || /^Running: ([^]*)/.exec(b.text)?.[1]; ran ? put("ran", "$ " + ran) : put(/^(Writing|Changing|Reading|Looking for|Asking) /.test(b.text) ? "did" : "", b.text); }
+    else if (e.type === "output") put("out" + (b.failed ? " bad" : ""), b.text.trimEnd() || "(it printed nothing)");
+    else if (e.type === "heard") put("you", b.text ? `${name(e.actor)}: ${b.text}` : "(it has read this)");
+    else if (/^(handoff|stuck|verdict|plan|reply)$/.test(e.type)) put("end " + tone(e), words(e));
+  }
+  if (r.state === "running") box.append(el("pre", "did", "", "Working", el("span", "cursor", " ▍")));
+  return box;
+}
+// One box for all of them, so that what you are typing survives a redraw.
+const tellIt = el("form", "row"), tellText = el("input"), tellNote = el("span", "small bad"); tellText.type = "text"; tellText.placeholder = "Tell it what should be different"; tellText.setAttribute("aria-label", "Message to this agent");
+tellIt.append(tellText, el("button", "primary", "Send"), tellNote);
+tellIt.onsubmit = async e => {
+  e.preventDefault(); const text = tellText.value.trim(), {goal, task} = tellIt.dataset; if (!text) return;
+  const ok = await send({do: "note", goal: +goal, task: +task, text}); tellNote.textContent = ok ? "" : $("error").textContent; $("error").textContent = ""; if (ok) tellText.value = "";
+};
 function drawDrawer() {
   const d = $("drawer"), known = drawer && (drawer.event ? events.some(e => e.seq === drawer.event) : drawer.task ? tasks.has(drawer.task) : drawer.run ? runs.has(drawer.run) : roleOf[drawer.agent]);
   d.hidden = !known; if (!known) { drawn = ""; return; }
   // Only when there is something new, so that nothing moves or loses its selection while you read.
   const what = JSON.stringify(drawer), news = [what, events.length, [...fetched.values()].filter(Boolean).length].join(); if (news === drawn) return;
-  const at = drawn.startsWith(what + ",") ? d.scrollTop : 0; drawn = news;
+  const same = drawn.startsWith(what + ","), at = same ? d.scrollTop : 0, log = d.querySelector(".watch"); drawn = news;
+  const logAt = same && log && log.scrollHeight - log.scrollTop - log.clientHeight > 40 ? log.scrollTop : -1; // the end, unless you scrolled up to read
   const focus = [...d.querySelectorAll("button")].indexOf(document.activeElement);
   const out = [btn("", "Close", () => open(null))];
   const messages = list => list.map(e => btn("link", `${clock(e.at)}  ${name(e.actor)}: ${words(e)}`, () => open({event: e.seq})));
@@ -644,18 +679,21 @@ function drawDrawer() {
   } else {
     const all = [...runs.values()].filter(r => r.agent === drawer.agent), r = drawer.run ? runs.get(drawer.run) : all.at(-1), a = r?.agent || drawer.agent;
     out.push(el("h2", "", "", whoSpan(a)));
-    if (busyOn(r?.goal).includes(r)) out.push(btn("primary", "Tell it something", () => { chosen = r.goal; tab = "chat"; open(null); draw(); $("to").value = String(r.task); hint(); $("question").focus(); }));
     if (!r) out.push(el("p", "dim", "It hasn't been given anything yet."));
     else {
-      out.push(facts([["Run", r.id], ["Status", r.state === "running" ? "Working" : r.state], ["Why it ended", r.why], ["Runs in", reach(team.find(x => x.name === a))], ["Cost", r.cost && money(r.cost)], ["Doing now", r.state === "running" && r.says]]),
-        ...(r.saved ? [el("h2", "", `${r.state === "running" ? "Its files so far" : "Its files, as last saved"}, ${sizes(r.saved)}`), code(`/diff?goal=${r.goal}&commit=${r.saved.work}`, true)] : []),
-        el("h2", "", "What it was told"), facts([["Question", r.brief.question], ["Goal", r.brief.goal], ["Task", r.brief.task], ["Prove that", r.brief.proof], ["Must still pass", r.brief.keep?.map(c => c.name).join("; ")], ["Attempt", r.brief.attempt], ["Last time", r.brief.finding], ["Your notes", r.brief.notes?.join("\n")], ["Rules", r.brief.rules]]),
-        el("h2", "", "What was said"), ...messages(events.filter(e => e.run === r.id)));
+      out.push(el("p", "", "", el("span", r.state === "running" ? "" : "dim", r.state === "running" ? "Working on " : "Worked on "), el("b", "", r.brief.task), el("span", "small dim", "", " · ", r.state === "running" ? since(r.at) : r.state, r.cost ? ` · ${money(r.cost)}` : "")));
+      if (r.why) out.push(el("p", "bad", r.why));
+      out.push(watch(r));
+      if (busyOn(r.goal).includes(r)) { tellIt.dataset.goal = r.goal; tellIt.dataset.task = r.task; out.push(tellIt); }
+      if (r.saved) out.push(folded("files", `${r.state === "running" ? "Its files so far" : "Its files, as last saved"}, ${sizes(r.saved)}`, () => [code(`/diff?goal=${r.goal}&commit=${r.saved.work}`, true)]));
+      out.push(folded("told", "What it was told", () => [facts([["Question", r.brief.question], ["Task", r.brief.task], ["Prove that", r.brief.proof], ["Must still pass", r.brief.keep?.map(c => c.name).join("; ")], ["Attempt", r.brief.attempt], ["Last time", r.brief.finding], ["Your notes", r.brief.notes?.join("\n")], ["Goal", r.brief.goal], ["Rules", r.brief.rules], ["Runs in", reach(team.find(x => x.name === a))]])]),
+        folded("said", "Every message of this run", () => messages(events.filter(e => e.run === r.id))));
       const past = [...runs.values()].filter(x => x.agent === a && x.id !== r.id).reverse();
       if (past.length) out.push(el("h2", "", "Other runs"), ...past.map(x => btn("link", `Run ${x.id}: ${x.brief.task} (${x.state})`, () => open({run: x.id}))));
     }
   }
-  d.replaceChildren(...out); d.querySelectorAll("button")[focus]?.focus({preventScroll: true}); d.scrollTop = at;
+  const writing = document.activeElement === tellText;
+  d.replaceChildren(...out); if (writing && tellText.isConnected) tellText.focus({preventScroll: true}); d.classList.toggle("wider", !!d.querySelector(".watch")); { const w = d.querySelector(".watch"); if (w) w.scrollTop = logAt < 0 ? w.scrollHeight : logAt; } d.querySelectorAll("button")[focus]?.focus({preventScroll: true}); d.scrollTop = at;
 }
 const showNeeds = on => { $("needs").hidden = !on; $("alert").setAttribute("aria-expanded", on); (on ? $("needs").querySelector("button") : $("alert"))?.focus(); };
 $("alert").onclick = () => showNeeds($("needs").hidden);

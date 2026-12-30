@@ -302,6 +302,7 @@ func TestClaudeCodeBuildsTheGoal(t *testing.T) {
 // The real Claude Code hears the owner while a command is running, answers, and carries on in the same run.
 func TestAWorkerHearsTheOwnerWhileItWorks(t *testing.T) {
 	needClaude(t)
+	t.Setenv(claude.Login, "canary-login")
 	home := t.TempDir()
 	s := open(t, home)
 	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "Build a calculator "+fake.SlowWord))
@@ -310,7 +311,7 @@ func TestAWorkerHearsTheOwnerWhileItWorks(t *testing.T) {
 	eventually(t, "a worker runs something", time.Minute, func() bool {
 		events, _ := s.Events(0, 1e6)
 		for _, e := range events {
-			if e.Type == "progress" && strings.Contains(string(e.Body), "Running: sleep 3") {
+			if e.Type == "progress" && strings.Contains(string(e.Body), "sleep 3") {
 				run, task = e.Run, e.Task
 				return true
 			}
@@ -319,10 +320,14 @@ func TestAWorkerHearsTheOwnerWhileItWorks(t *testing.T) {
 	})
 	must(t, s.AddNote(store.Request{Source: "t", ID: "n"}, 1, task, "Use fewer files"))
 	var words []string
+	printed := ""
 	eventually(t, "it hands over", time.Minute, func() bool {
 		events, _ := s.Events(0, 1e6)
 		words = nil
 		for _, e := range events {
+			if e.Run == run && e.Type == "output" {
+				printed = string(e.Body)
+			}
 			if e.Run == run && (e.Type == "heard" || e.Type == "handoff") {
 				words = append(words, e.Type+" "+string(e.Body))
 			}
@@ -331,6 +336,10 @@ func TestAWorkerHearsTheOwnerWhileItWorks(t *testing.T) {
 	})
 	if len(words) != 3 || !strings.Contains(words[0], `"text":""`) || !strings.Contains(words[1], "I did get your message") {
 		t.Errorf("%q", words)
+	}
+	// What a command prints is shown, but not its login, and printing it by accident does not cost the work.
+	if !strings.Contains(printed, "[login]") || !strings.Contains(printed, "14") || strings.Contains(printed, "canary") {
+		t.Errorf("the output is %q", printed)
 	}
 }
 

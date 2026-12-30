@@ -578,8 +578,11 @@ func (t *tx) held(run, fence int64) (h holding, err error) {
 
 // Report is one message from an agent. It is untrusted: the role decides what it may contain.
 type Report struct {
-	Type    string   `json:"type"` // progress | saved | heard | stuck | look | plan | handoff | verdict | reply
+	Type    string   `json:"type"` // progress | output | saved | heard | stuck | look | plan | handoff | verdict | reply
 	Text    string   `json:"text,omitempty"`
+	Call    string   `json:"call,omitempty"`    // progress, output: which command the output belongs to
+	Command string   `json:"command,omitempty"` // progress: the whole command, when Text is a shorter version
+	Failed  bool     `json:"failed,omitempty"`  // output: the command did not succeed
 	Note    string   `json:"note,omitempty"`    // heard: which note it has read. Text is its answer, or empty
 	URLs    []string `json:"urls,omitempty"`    // look: pages the planner wants to read first
 	Tasks   []Draft  `json:"tasks,omitempty"`   // plan
@@ -648,6 +651,9 @@ type Check struct {
 	Output string `json:"output"`
 }
 
+// How much of a command, and of its output, is kept.
+const maxOutput = 5000
+
 // Accept applies a report. done is true if it was the run's result, which ends the run.
 func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 	err = s.write(func(t *tx) error {
@@ -658,7 +664,15 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 		e := Event{Type: r.Type, Actor: h.agent, Recipient: "controller", Goal: h.goal, Task: h.task, Run: run, Cause: h.started}
 		switch {
 		case r.Type == "progress":
-			t.emit(e, body{"text": r.Text})
+			b := body{"text": r.Text}
+			if r.Command != "" {
+				b["call"], b["command"] = r.Call, cut(r.Command, maxOutput)
+			}
+			t.emit(e, b)
+			return nil
+		case r.Type == "output":
+			// For whoever is watching. Nothing is decided by it, and it is cut again here because agents are not trusted.
+			t.emit(e, body{"call": r.Call, "text": cut(r.Text, maxOutput), "failed": r.Failed})
 			return nil
 		case r.Type == "heard" && (h.role == "worker" || h.role == "planner"):
 			var seq int64

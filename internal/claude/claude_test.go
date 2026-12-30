@@ -5,13 +5,19 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/krmayankk/perpetual/internal/store"
 )
 
 const done = `{"type":"result","subtype":"success","structured_output":{"outcome":"done","changed":"%s"}}` + "\n"
 
 func translate(t *testing.T, lines string) (changed string, heard []string, finished int) {
 	t.Helper()
-	r, err := Translate(strings.NewReader(lines), func(string) {}, func(note, text string) { heard = append(heard, note+"="+text) }, func() { finished++ })
+	r, err := Translate(strings.NewReader(lines), func(r store.Report) {
+		if r.Type == "heard" {
+			heard = append(heard, r.Note+"="+r.Text)
+		}
+	}, func() { finished++ })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,5 +46,23 @@ func TestTheLastResultCounts(t *testing.T) {
 	changed, heard, finished := translate(t, fmt.Sprintf(done, "before")+receipt("e_0123456789abcdef")+fmt.Sprintf(done, "after"))
 	if changed != "after" || len(heard) != 1 || finished != 2 {
 		t.Error(changed, heard, finished)
+	}
+}
+
+func TestCommandsAreShownWithTheirOutput(t *testing.T) {
+	var got []store.Report
+	long := strings.Repeat("a", 5000) + "the end"
+	_, err := Translate(strings.NewReader(
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"1","name":"Bash","input":{"command":"go test\n./..."}},{"type":"tool_use","id":"2","name":"Read","input":{"file_path":"x"}}]}}`+"\n"+
+			`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"2","content":"a whole file"},{"type":"tool_result","tool_use_id":"1","is_error":true,"content":[{"type":"text","text":"`+long+`"}]}]}}`+"\n"+
+			fmt.Sprintf(done, "x")), func(r store.Report) { got = append(got, r) }, func() {})
+	if err != nil || len(got) != 3 {
+		t.Fatal(err, len(got))
+	}
+	if r := got[0]; r.Command != "go test\n./..." || r.Text != "Running: go test ./..." || r.Call != "1" {
+		t.Errorf("%+v", r)
+	}
+	if r := got[2]; r.Type != "output" || r.Call != "1" || !r.Failed || len(r.Text) > 4100 || !strings.HasSuffix(r.Text, "the end") || !strings.Contains(r.Text, "1007 characters left out") {
+		t.Errorf("%+v", r)
 	}
 }
