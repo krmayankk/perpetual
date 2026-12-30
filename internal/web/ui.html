@@ -73,7 +73,12 @@
   #needs { position: fixed; top: 62px; right: 18px; z-index: 5; width: min(560px, calc(100vw - 36px)); max-height: calc(100vh - 90px); overflow: auto; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px #0005; background: var(--panel); } #needs[hidden] { display: none; } .ask h2 { margin: 0 0 4px; font-size: 16px; } .ask p { margin: 4px 0; max-width: 75ch; } .ask .row { display: flex; gap: 8px; margin: 8px 0; } .ask .row button, .ask form button { width: auto; flex: none; } .ask summary { cursor: pointer; margin: 6px 0; } .ask form[hidden] { display: none; }
   .raise { display: flex !important; align-items: center; gap: 8px; border: 0; padding: 4px 0; } .raise input { width: 110px; flex: none !important; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: inherit; font: inherit; } .raise button { width: auto; } #money:disabled { color: var(--dim); text-decoration: none; }
   .ask form { display: flex; gap: 8px; padding: 8px 0 0; border: 0; } .ask input { flex: 1; min-width: 0; font: inherit; color: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
-  nav { display: flex; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--line); }
+  nav { padding: 10px 20px 0; } nav > div { display: flex; flex-wrap: wrap; gap: 4px; } nav > [hidden], nav button[hidden] { display: none; } #places { border-bottom: 1px solid var(--line); margin: 0 -20px; padding: 0 20px; }
+  #views { padding-top: 10px; } #views button { border: 1px solid transparent; border-radius: 7px; padding: 4px 10px; } #views button[aria-selected=true] { border-color: var(--line); background: var(--panel); }
+  .stage { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 8px; margin: 6px 0; }
+  .step { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 10px 14px; border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 9px; background: var(--panel); min-width: 0; white-space: normal; }
+  .step.verified { border-left-color: var(--good); } .step.active { border-color: var(--accent); } .step.asks { border-color: var(--bad); } .step .clip { max-width: 100%; }
+  .progress { height: 6px; border-radius: 3px; background: var(--line); margin: 0 0 14px; overflow: hidden; } .progress i { display: block; height: 100%; background: var(--good); }
   nav button { border: 0; background: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 10px 9px; color: var(--dim); }
   nav button[aria-selected=true] { color: var(--text); border-color: var(--accent); font-weight: 600; }
   #view { overflow: auto; padding: 18px 20px 40px; grid-row: 3; }
@@ -98,8 +103,7 @@
   }
   @media (prefers-reduced-motion: reduce) { .dot { display: none; } }
   h2 { font-size: 15px; margin: 28px 0 10px; }
-  .task { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(240px, 380px); gap: 14px; align-items: center; width: 100%; text-align: left; padding: 9px 14px; margin-bottom: 6px; }
-  .task.active { border-color: var(--accent); } .now { color: var(--accent); font-weight: 600; } .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .task > div { min-width: 0; }
+  .now { color: var(--accent); font-weight: 600; } .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .task > div { min-width: 0; }
   .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; font-size: 12px; color: var(--dim); }
   .steps span { border-top: 4px solid var(--raise); padding-top: 3px; } .steps .past { border-color: var(--good); }
   .steps .here { border-color: var(--accent); color: var(--text); font-weight: 600; } .steps .stuck { border-color: var(--bad); color: var(--bad); font-weight: 600; }
@@ -119,7 +123,7 @@
   @media (max-width: 820px) {
     #board { grid-template-columns: 118px 1fr; }
     body { height: auto; grid-template: none / 1fr; } aside { border-right: 0; } #grip { display: none; } #goals { max-height: 32vh; }
-    header { flex-wrap: wrap; } .line { grid-template-columns: 60px 1fr; } .line .says { grid-column: 1 / -1; } .task { grid-template-columns: 1fr; }
+    header { flex-wrap: wrap; } .line { grid-template-columns: 60px 1fr; } .line .says { grid-column: 1 / -1; }
   }
 </style>
 
@@ -131,7 +135,7 @@
 </aside>
 <main>
   <div><div id="error" class="bad small" role="alert"></div><div id="title" hidden><h2></h2><span class="small"></span><button type="button" id="stopgoal">Stop this goal</button><details class="small"><summary class="dim">What you asked for</summary><p></p></details></div><div id="banner" role="status"></div><p id="demo" hidden><b>Demo team.</b> It follows a script and builds the same small calculator whatever you ask for. The files, checks and handovers are real.</p></div>
-  <nav role="tablist"></nav>
+  <nav><div id="places" role="tablist"></div><div id="views" role="tablist" aria-label="Views"></div></nav>
   <div id="view"></div>
   <div id="term" hidden>
     <div class="row tools"><select id="whose" aria-label="Whose files"></select><span id="folder" class="small dim"></span><button type="button" id="fresh" title="Throws away what you changed in this copy">Start over with a fresh copy</button></div>
@@ -251,11 +255,22 @@ function words(e) {
 const tone = e => e.type === "verdict" ? (e.body.pass ? "good" : "bad") : /blocked|stuck|refused|stopped|kill/.test(e.type) ? "bad" : /achieved|verified/.test(e.type) ? "good" : "";
 
 // --- Views ---
+// Four places, by what you came for. Each view keeps its own address, and a place opens where you left it.
 const TABS = {
-  chat: ["Chat", drawChat], team: ["Team", drawTeam], plan: ["Plan", drawPlan], conversation: ["Conversation", drawConversation], files: ["Files", drawFiles], terminal: ["Terminal", () => {}], results: ["Results", drawResults], record: ["Record", drawRecord], state: ["State", drawState],
+  chat: ["Chat", drawChat], plan: ["Steps", drawPlan], team: ["Timeline", drawTeam], files: ["Files", drawFiles], terminal: ["Terminal", () => {}], results: ["Report", drawResults],
+  conversation: ["Messages between agents", drawConversation], record: ["Every event", drawRecord], state: ["State", drawState],
 };
-for (const [key, [label]] of Object.entries(TABS)) {
-  const b = btn("", label, () => { tab = key; remember(); draw(); }); b.role = "tab"; b.dataset.tab = key; document.querySelector("nav").append(b);
+const PLACES = {Chat: ["chat"], Work: ["plan", "team"], Result: ["files", "terminal", "results"], "Behind the scenes": ["conversation", "record", "state"]};
+const placeOf = key => Object.keys(PLACES).find(p => PLACES[p].includes(key)), visited = Object.fromEntries(Object.entries(PLACES).map(([p, keys]) => [p, keys[0]]));
+const go = key => { tab = key; remember(); draw(); };
+for (const [place, keys] of Object.entries(PLACES)) {
+  const b = btn("", place, () => go(visited[place])); b.role = "tab"; b.dataset.place = place; $("places").append(b);
+  if (keys.length > 1) for (const key of keys) { const v = btn("", TABS[key][0], () => go(key)); v.role = "tab"; v.dataset.tab = key; $("views").append(v); }
+}
+function drawTabs() {
+  const here = placeOf(tab); visited[here] = tab; $("views").hidden = PLACES[here].length < 2;
+  for (const b of $("places").children) b.setAttribute("aria-selected", b.dataset.place === here);
+  for (const b of $("views").children) { b.hidden = !PLACES[here].includes(b.dataset.tab); b.setAttribute("aria-selected", b.dataset.tab === tab); }
 }
 
 // --- Chat: what matters, in the order it happened, and the answers to your questions. ---
@@ -320,7 +335,7 @@ function drawChat(view) {
       else if (job) mine("")(e, whoSpan("guide"), el("p", "dim", job.state === "leased" ? run?.says || "Reading your question" : job.state === "ready" ? "Waiting for its turn" : job.state === "blocked" ? "I could not answer. " + lastLine(job.why) : "Stopped"));
     }
     if (e.type === "pages.saved") news(e, "dim", words(e));
-    if (e.type === "plan") news(e, "good", `The plan is ready: ${b.about?.name || "see the Plan tab"}, in ${b.tasks.length} steps`);
+    if (e.type === "plan") news(e, "good", `The plan is ready: ${b.about?.name || "see it under Work"}, in ${b.tasks.length} steps`);
     if (e.type === "task.verified") news(e, "good", "✓ " + words(e));
     if (e.type === "task.blocked" && t.kind !== "ask") news(e, "bad", words(e));
     if (/^goal\.(achieved|stopped)$/.test(e.type)) news(e, tone(e), words(e));
@@ -478,24 +493,36 @@ function drawRecord(view) {
 }
 
 // --- Plan: what is being built, for someone who did not write it. ---
+const allSteps = new Set; // goals for which the finished steps are shown too
 function drawPlan(view) {
   if (!chosen) return view.append(el("p", "dim", "Start a goal to see its plan."));
-  view.append(el("h2", "", "You asked for"), el("p", "asked", goals.get(chosen).text));
   const plan = events.findLast(e => e.type === "plan" && e.goal === chosen), mine = [...tasks.values()].filter(t => t.goal === chosen && t.kind === "work");
   if (!plan) return view.append(el("p", "dim", "The planner is still working out what to build."));
   const a = plan.body.about;
-  if (a?.name) view.append(el("h2", "big", a.name), el("p", "", a.what), ...[["How it helps you", a.helps], ["For example", a.story], ["How you will try it", a.try]].filter(x => x[1]).flatMap(([h, t]) => [el("h2", "", h), el("p", "", t)]));
-  view.append(el("h2", "", `Steps, ${mine.filter(t => t.state === "verified").length} of ${mine.length} done`));
-  const number = t => mine.indexOf(t) + 1, list = ts => ts.length > 1 ? "steps " + ts.slice(0, -1).join(", ") + " and " + ts.at(-1) : "step " + ts[0];
-  const rowFor = t => {
+  if (a?.name) view.append(el("h2", "big", a.name), el("p", "", a.what));
+  // A stage holds the steps that build on nothing later than the stage before it, so they can be done side by side.
+  const stageOf = new Map, stage = t => { if (!stageOf.has(t.id)) stageOf.set(t.id, 0), stageOf.set(t.id, Math.max(-1, ...(t.after || []).map(id => tasks.get(id)).filter(Boolean).map(stage)) + 1); return stageOf.get(t.id); };
+  const stages = []; for (const t of mine) (stages[stage(t)] ??= []).push(t);
+  const number = t => mine.indexOf(t) + 1, list = ts => ts.length > 1 ? "steps " + ts.slice(0, -1).join(", ") + " and " + ts.at(-1) : "step " + ts[0], done = mine.filter(t => t.state === "verified").length;
+  const card = t => {
     const run = [...runs.values()].findLast(r => r.task === t.id && r.state === "running"), wait = (t.after || []).filter(id => tasks.get(id)?.state !== "verified").map(id => number(tasks.get(id)));
     const now = run ? [el("div", "small", "", whoSpan(run.agent), ` ${run.brief.role === "verifier" ? "is checking it" : "is building it"}, for `, since(run.at)), ...(run.says ? [el("div", "small dim clip", run.says)] : []),
       ...(run.saved ? [el("div", "small", `So far: ${sizes(run.saved)} (${run.saved.files.slice(0, 3).map(f => f.path).join(", ")}${run.saved.count > 3 ? " and more" : ""})`)] : [])] : [];
-    return btn("task" + (run ? " active" : ""), "", () => open(run ? {run: run.id} : {task: t.id}), el("div", "", `${t.state === "verified" ? "✓" : number(t) + "."} ${t.title}`, el("div", "small dim", t.plain || ""), ...now),
-      el("span", "small " + (t.state === "verified" ? "good" : t.state === "blocked" ? "bad" : run ? "now" : "dim"),
-        {ready: wait.length ? "Waits for " + list(wait) : "Next", leased: "Being built", submitted: "Waits to be checked", verifying: "Being checked", verified: "Works", blocked: "Needs you", abandoned: "Stopped"}[t.state]));
+    return btn("step " + (t.state === "blocked" ? "asks" : run ? "active" : t.state), "", () => open(run ? {run: run.id} : {task: t.id}),
+      el("span", "small " + (t.state === "verified" ? "good" : t.state === "blocked" ? "bad" : run ? "now" : "dim"), `${number(t)} · ` + 
+        {ready: wait.length ? "Waits for " + list(wait) : "Next", leased: "Being built", submitted: "Waits to be checked", verifying: "Being checked", verified: "✓ Works", blocked: "Needs you", abandoned: "Stopped"}[t.state]),
+      el("b", "", t.title), el("span", "small dim", t.plain || ""), ...now);
   };
-  mine.forEach(t => view.append(rowFor(t)));
+  const bar = el("div", "progress"); bar.append(el("i")); bar.firstChild.style.width = 100 * done / mine.length + "%";
+  view.append(el("h2", "", `Steps, ${done} of ${mine.length} done`), bar);
+  // While there is work left, what is finished steps aside.
+  const over = stages.filter(ts => ts.every(t => t.state === "verified")), folded = goals.get(chosen).state === "active" && over.length > 0 && !allSteps.has(chosen);
+  if (folded) view.append(btn("link", `✓ ${list(over.flat().map(number)).replace(/^s/, "S")} ${over.flat().length > 1 ? "are" : "is"} done. Show`, () => { allSteps.add(chosen); draw(); }));
+  for (const ts of stages) if (!folded || !over.includes(ts)) {
+    if (ts !== stages[0]) view.append(el("div", "small dim", ts.length > 1 ? "↓ then, side by side" : "↓"));
+    view.append(el("div", "stage", "", ...ts.map(card)));
+  }
+  if (a) view.append(...[["How it helps you", a.helps], ["For example", a.story], ["How you will try it", a.try]].filter(x => x[1]).flatMap(([h, t]) => [el("h2", "", h), el("p", "", t)]));
   view.append(el("h2", "", "Why this way"), el("p", "dim", plan.body.text));
 }
 
@@ -518,7 +545,7 @@ async function offer() {
   let o; try { const r = await fetch("/publish?goal=" + goal); o = await r.json(); if (!r.ok) o = {problem: o.error}; } catch { o = {problem: "The harness didn't answer"}; }
   if (o.problem) return d.replaceChildren(title, el("p", "bad", "This cannot be published: " + o.problem), row(btn("", "Close", close)));
   const note = el("p", "bad small"), what = [el("p", "", `${o.files.length} file${o.files.length === 1 ? "" : "s"}: ${o.files.slice(0, 12).join(", ")}${o.files.length > 12 ? " and more" : ""}`)];
-  const report = el("input"); report.type = "checkbox"; report.checked = true; what.push(el("label", "", "", report, " Add how it was built: time, cost, what went wrong and what is uncertain. Read it first, under Results"));
+  const report = el("input"); report.type = "checkbox"; report.checked = true; what.push(el("label", "", "", report, " Add how it was built: time, cost, what went wrong and what is uncertain. Read it first, under Result, Report"));
   if (o.left_out.length) what.push(el("p", "dim", `Left out: ${o.left_out.length} downloaded web page files, because other people wrote them.`));
   if (o.actions) what.push(el("p", "bad", "It contains GitHub Actions, which GitHub will run after you publish. Read them first."));
   let ask = () => ({}), fields = [el("p", "", `They go to github.com/${o.already?.repo}, which is ${o.already?.private ? "private" : "public"}.`)];
@@ -803,7 +830,7 @@ function draw() {
     $("stopgoal").hidden = !active; full.lastChild.textContent = now.text;
   }
   if (!goals.size) $("goals").append(el("p", "dim", "Nothing yet. Start with New goal and watch the team pick it up."));
-  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", b.dataset.tab === tab);
+  drawTabs();
   const view = $("view"), stick = ["conversation", "chat"].includes(tab) && view.scrollHeight - view.scrollTop - view.clientHeight < 60, top = view.scrollTop;
   const focus = document.activeElement?.closest("#view") && [...view.querySelectorAll("button, input, select, tr")].indexOf(document.activeElement);
   view.replaceChildren(); TABS[tab][1](view);

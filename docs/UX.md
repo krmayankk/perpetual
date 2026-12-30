@@ -17,7 +17,6 @@ and whether anything needs them. They never need a terminal or the raw record to
 | 7 | Opening an agent shows the whole goal again, as a wall of text | What it is doing now comes first. What it was told is folded away |
 | 8 | An agent's work is a list of blue lines, with commands squeezed into one paragraph and cut off | It reads like a terminal: each command, its output, and in plain words what it is for, following along live |
 | 9 | During planning, which can take many minutes, the page says only "working out the tasks" | It says what the planner has learned and decided so far |
-| 10 | "Plan the work" looks like the plan, but shows the goal | The request and the plan are clearly two things |
 | 12 | A page left open during an upgrade stays old and does not say so | It reloads itself, or says that it is out of date |
 | 14 | A check that contradicts the plan stops the work and lands on you | The planner corrects its own mistake, and tells you |
 | 13 | When the budget is used up, a step stops. It carries on from its files, but the agent has to read its way in again | The agent waits, with everything it knows, until there is more |
@@ -29,6 +28,8 @@ and whether anything needs them. They never need a terminal or the raw record to
 | What happened | Fixed by |
 | --- | --- |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |
+| Nine tabs of equal weight, two of which sounded like a chat, and the steps were one flat list | #29 |
+| "Plan the work" looked like the plan, but showed the goal | #29 |
 | Agents that were working did not hear "Tell the team", and nobody replied | #28 |
 | With three or more tabs open the newest stayed empty, and a command that printed nothing looked broken | #27 |
 | Ctrl+V did not paste into the terminal | #26 |

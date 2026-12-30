@@ -32,16 +32,19 @@ go run ./cmd/perpetual serve      # then open http://127.0.0.1:8421
 Start a goal and watch it move. Whatever you ask for, the scripted team builds the same small calculator.
 Its first try at negative numbers crashes, so you can see the verifier send it back.
 
-| View | Shows |
+| Where | Shows |
 | --- | --- |
-| Chat | Ask anything about a goal, such as "what is going on?" or "how do I use it?". The guide answers, and can run what was built. Or tell the agents what should be different: they hear it while they work, and answer |
-| Team | A lane for you and each agent, with an arrow for every handover. Point at a task to follow it |
-| Conversation | Who said what to whom, in plain words |
-| Plan | What is being built, how it helps you, and how far it is |
+| **Chat** | Ask anything about a goal, such as "what is going on?" or "how do I use it?". The guide answers, and can run what was built. Or tell the agents what should be different: they hear it while they work, and answer |
+| **Work** | |
+| Steps | What is being built, in stages, how far it is, and who is on it |
+| Timeline | A lane for you and each agent, with an arrow for every handover. Point at a task to follow it |
+| **Result** | |
+| Files | What was built and passed its checks |
 | Terminal | A shell in your own copy of the project, or of a step that is not finished, with commands to try |
-| Results | How it was built: time, cost, tokens, what went wrong and what is uncertain. Counted from the record |
-| Files | What was built and passed its checks. Click a handover to see what it changed |
-| Record | Every event as stored, and the event that caused it |
+| Report | How it was built: time, cost, tokens, what went wrong and what is uncertain. Counted from the record. Publish from here |
+| **Behind the scenes** | |
+| Messages between agents | Who said what to whom, in plain words |
+| Every event | As stored, and the event that caused it |
 | State | The harness's own tables: tasks, leases, runs, inbox |
 
 Click anything for its details. Put `(get stuck)` in a goal to see an agent stop and ask you something,

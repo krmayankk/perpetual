@@ -174,6 +174,9 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 					t.Error("the details are missing or incomplete")
 				}
 			case "plan":
+				if strings.Count(dom, `class="stage"`) != 2 {
+					t.Error("two steps that wait for each other are not two stages")
+				}
 				if !strings.Contains(dom, "How it helps you") || !strings.Contains(dom, "Steps, 1 of 2 done") {
 					t.Error("the plan is missing")
 				}
