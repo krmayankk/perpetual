@@ -223,3 +223,26 @@ func TestOtherWebsitesCannotUseTheTerminal(t *testing.T) {
 		t.Errorf("without a sandbox: %d %s", code, body)
 	}
 }
+
+// A tab that was hidden asks for what it missed, and the browser's own count wins when it lost contact.
+func TestAStreamCarriesOnWhereThePageWas(t *testing.T) {
+	h := Handler(history(t), nil, 8421)
+	first := func(url, header string) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		r := httptest.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:8421"+url, nil)
+		if header != "" {
+			r.Header.Set("Last-Event-ID", header)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		_, rest, _ := strings.Cut(w.Body.String(), "\nid: ")
+		id, _, _ := strings.Cut(rest, "\n")
+		return id
+	}
+	for _, c := range [][3]string{{"/events", "", "1"}, {"/events?after=0", "", "1"}, {"/events?after=3", "", "4"}, {"/events?after=3", "5", "6"}} {
+		if got := first(c[0], c[1]); got != c[2] {
+			t.Errorf("%s with %q starts at %q, not %s", c[0], c[1], got, c[2])
+		}
+	}
+}

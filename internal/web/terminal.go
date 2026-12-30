@@ -64,7 +64,7 @@ func terminals(mux *http.ServeMux, s *store.Store, projects *project.Projects, t
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-store")
-		next, _ := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+		next := seen(r)
 		flush := http.NewResponseController(w)
 		for {
 			out, at, ended, more := sh.After(next)

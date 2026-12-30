@@ -649,9 +649,25 @@ function drawNeeds() {
   }
 }
 
+// A browser allows six connections to one address, for all tabs together, and a stream takes one for as long as
+// it is open. So a tab that nobody looks at lets go of its streams, and carries on where it was when it is seen again.
+function follow(url, on, lost) {
+  let source = null, last = 0, over = false;
+  const run = () => {
+    if (over || document.hidden) { source?.close(); source = null; return; }
+    if (source) return;
+    source = new EventSource(url + (url.includes("?") ? "&" : "?") + "after=" + last);
+    for (const [name, f] of Object.entries(on)) source.addEventListener(name, m => { if (m.lastEventId) last = m.lastEventId; f(m); });
+    source.onerror = () => lost(source?.readyState === EventSource.CLOSED);
+  };
+  const close = () => { over = true; document.removeEventListener("visibilitychange", run); run(); };
+  document.addEventListener("visibilitychange", run); run();
+  return {close};
+}
+
 // --- Terminal: the owner's own shell, in a copy of the files. It is kept while the rest is drawn again. ---
 const drawTerminal = (() => {
-let term = null, fit = null, line = null, open = "", typing = Promise.resolve(), waiting = "";
+let term = null, fit = null, line = null, since = 0, open = "", typing = Promise.resolve(), waiting = "";
 const place = () => ({goal: chosen, task: +$("whose").value || 0});
 async function tell(cmd) {
   try {
@@ -681,7 +697,7 @@ function drawTerminal() {
   if (open !== `${chosen}/${select.value}`) connect("open"); else if (came) term?.focus();
 }
 async function connect(how) {
-  const key = open = `${chosen}/${$("whose").value}`, to = place(); line?.close(); line = null; waiting = "";
+  const key = open = `${chosen}/${$("whose").value}`, to = place(); line?.close(); line = null; waiting = ""; since = 0;
   let ready; typing = new Promise(r => ready = r); // keys wait until the shell has written its prompt
   $("termnote").textContent = "Opening"; $("termnote").className = "small dim"; $("folder").textContent = ""; $("tries").replaceChildren();
   try { await library(); } catch { $("termnote").textContent = "The terminal could not be loaded"; return; }
@@ -704,9 +720,8 @@ async function connect(how) {
   if (o.problem) { $("termnote").textContent = o.problem; $("termnote").className = "small bad"; return; }
   $("folder").textContent = o.dir; $("folder").title = "Your own copy, an ordinary folder on this computer. The work of the agents is not touched.";
   $("termnote").textContent = o.old ? "The project has newer files than your copy. Start over to get them." : "";
-  line = new EventSource(`/terminal?goal=${to.goal}&task=${to.task}`);
-  line.onmessage = m => { term.write(Uint8Array.from(atob(m.data), c => c.charCodeAt(0))); ready(); };
-  line.addEventListener("ended", () => { line.close(); line = null; $("termnote").className = "small"; $("termnote").replaceChildren("This terminal has ended. ", btn("", "Open it again", () => connect("open"))); });
+  const ended = () => { line?.close(); line = null; since = 0; $("termnote").className = "small"; $("termnote").replaceChildren("This terminal has ended. ", btn("", "Open it again", () => connect("open"))); };
+  line = follow(`/terminal?goal=${to.goal}&task=${to.task}`, {message(m) { term.write(Uint8Array.from(atob(m.data), c => c.charCodeAt(0))); ready(); }, ended}, gone => { if (gone && key === open) ended(); });
   term.focus(); tries(key, to);
 }
 // Commands from the project's own README, to run with one click. If some lines start with $, the others are output.
@@ -717,6 +732,13 @@ async function tries(key, to) {
   $("tries").replaceChildren(...[...new Set(all)].slice(0, 16).map(c => { const b = btn("", c, () => { type(c + "\r"); term.focus(); }); b.title = "Run: " + c; return b; }));
   if ($("tries").firstChild) $("tries").prepend(el("span", "small dim", "Try:"));
 }
+// The shell switches this mode on when it waits for a command, and off when it starts one.
+setInterval(() => {
+  if (!line || !term || $("term").hidden) return;
+  if (term.modes.bracketedPasteMode) { if (since) { since = 0; $("termnote").textContent = ""; } return; }
+  since ||= Date.now(); const s = Math.round((Date.now() - since) / 1000);
+  if (s >= 3) { $("termnote").className = "small dim"; $("termnote").textContent = `Running for ${lasted(s)}. Some commands print nothing until they are finished. Ctrl+C stops it.`; }
+}, 1000);
 $("whose").onchange = () => connect("open");
 $("fresh").onclick = () => connect("fresh");
 return drawTerminal;
@@ -812,13 +834,10 @@ $("kill").onclick = () => send({do: halted ? "release" : "kill"});
 
 let due = false;
 const redraw = () => { if (!due) { due = true; setTimeout(() => { due = false; draw(); }, 30); } };
-const source = new EventSource("/events");
-source.addEventListener("team", m => { team = JSON.parse(m.data); for (const a of team) roleOf[a.name] = a.role; redraw(); });
-source.onmessage = m => {
-  const e = JSON.parse(m.data); if (byID[e.id]) return;    // seen before a reconnect
-  apply(e); redraw();
-};
-source.onerror = () => { $("banner").textContent = "Lost contact with the harness. Trying again. To stop it, run: perpetual kill"; };
+follow("/events", {
+  team(m) { team = JSON.parse(m.data); for (const a of team) roleOf[a.name] = a.role; redraw(); },
+  message(m) { const e = JSON.parse(m.data); if (byID[e.id]) return; apply(e); redraw(); },    // seen before a reconnect
+}, () => { $("banner").textContent = "Lost contact with the harness. Trying again. To stop it, run: perpetual kill"; });
 setInterval(() => {
   const live = [...runs.values()].some(r => r.state === "running") || asks.size;
   if (!document.hidden && (tab === "state" || tab === "team" && live)) draw();

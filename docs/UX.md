@@ -30,6 +30,7 @@ and whether anything needs them. They never need a terminal or the raw record to
 | What happened | Fixed by |
 | --- | --- |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |
+| With three or more tabs open the newest stayed empty, and a command that printed nothing looked broken | #27 |
 | Ctrl+V did not paste into the terminal | #26 |
 | You could not open the project, or a worker's folder, and run things in it from the page | #25 |
 | A long goal filled the left side and hid every other project, and the box for a goal was two lines high | #24 |
