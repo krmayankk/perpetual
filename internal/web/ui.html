@@ -410,7 +410,7 @@ function answers(e, talk) {
     put(h.actor, text ? "" : "dim", text || (next ? "Has read this" : "Has read this and is answering"));
   }
   const later = busyOn(e.goal).filter(r => !heard[r.id] && r.at < e.at && (e.type === "revise" ? r.brief.role === "planner" : !e.task || r.task === e.task));
-  if (later.length) put("", "dim small", `${later.map(r => name(r.agent)).join(" and ")} will see this as soon as the command that is running has finished.`);
+  if (later.length) put("", "dim small", `${later.map(r => name(r.agent)).join(" and ")} will read this in a moment. If a command is still running after 15 seconds, it is stopped for this.`);
   else if (e.type === "note" && !Object.keys(heard).length && !after(e)) put("", "dim small", "Nobody is building right now. Whoever starts next gets it.");
 }
 // A small window on an agent at work: the last few lines of what it does.
@@ -741,7 +741,7 @@ function watch(r) {
   const box = el("div", "watch"); box.tabIndex = 0; box.setAttribute("role", "log"); box.setAttribute("aria-label", "What it does");
   const heardBy = new Set(events.filter(e => e.type === "heard" && e.run === r.id).map(e => e.cause)), waits = e => r.state === "running" && e.goal === r.goal && (!e.task || e.task === r.task) && e.at > r.at, put = (cls, text) => box.append(el("pre", cls, text));
   for (const e of events) {
-    const b = e.body; if (e.type === "note" && (heardBy.has(e.id) || waits(e))) put("you", `You: ${b.text}${heardBy.has(e.id) ? "" : "   (it will see this when its command has finished)"}`);
+    const b = e.body; if (e.type === "note" && (heardBy.has(e.id) || waits(e))) put("you", `You: ${b.text}${heardBy.has(e.id) ? "" : "   (it has not read this yet)"}`);
     if (e.run !== r.id) continue;
     if (e.type === "progress") { const ran = b.command || /^Running: ([^]*)/.exec(b.text)?.[1]; ran ? put("ran", "$ " + ran) : put(/^(Writing|Changing|Reading|Looking for|Asking) /.test(b.text) ? "did" : "", b.text); }
     else if (e.type === "output") put("out" + (b.failed ? " bad" : ""), b.text.trimEnd() || "(it printed nothing)");
