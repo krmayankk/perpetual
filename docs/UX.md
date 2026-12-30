@@ -23,6 +23,8 @@ and whether anything needs them. They never need a terminal or the raw record to
 | What happened | Fixed by |
 | --- | --- |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |
+| "Is it still trying? Why again? Did it get my message? Do I have to do anything?" needed a look into the database | #48 |
+| Steps lit up and faded as the mouse moved, and nobody knew why | #48 |
 | A new step contradicted an old check, and no answer of yours could solve that. It was tried again and again | #46 |
 | A check that was slow, but fine, failed good work after 2 minutes. It now has 10 | #42 |
 | You had to know who to write to, and a question sent to "Everyone" got no answer. Nothing showed how far a check was | #41 |

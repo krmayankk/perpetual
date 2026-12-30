@@ -76,7 +76,7 @@
   .raise { display: flex !important; align-items: center; gap: 8px; border: 0; padding: 4px 0; } .raise input { width: 110px; flex: none !important; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: inherit; font: inherit; } .raise button { width: auto; } #money:disabled { color: var(--dim); text-decoration: none; }
   .ask form { display: flex; gap: 8px; padding: 8px 0 0; border: 0; } .ask input { flex: 1; min-width: 0; font: inherit; color: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
   #busy { grid-row: 2; display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 20px 0; min-width: 0; } #busy[hidden] { display: none; }
-  #busy button { display: flex; gap: 8px; align-items: baseline; flex: 1 1 260px; max-width: 520px; min-width: 0; text-align: left; border-left: 4px solid var(--who); padding: 6px 12px; } #busy button > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 100%; } #busy .doing { flex: 1 1 0; min-width: 0; }
+  #busy button { display: flex; flex-direction: column; gap: 2px; flex: 1 1 380px; max-width: 760px; min-width: 0; text-align: left; border-left: 4px solid var(--who, var(--bad)); padding: 6px 12px; } #busy button > * { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #busy p { flex: 1 1 100%; margin: 0; }
   nav { grid-row: 3; padding: 10px 20px 0; } nav > div { display: flex; flex-wrap: wrap; gap: 4px; } nav > [hidden], nav button[hidden] { display: none; } #places { border-bottom: 1px solid var(--line); margin: 0 -20px; padding: 0 20px; }
   #views { padding-top: 10px; } #views button { border: 1px solid transparent; border-radius: 7px; padding: 4px 10px; } #views button[aria-selected=true] { border-color: var(--line); background: var(--panel); }
   .stage { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 8px; margin: 6px 0; }
@@ -98,7 +98,6 @@
          border: 1px solid color-mix(in srgb, var(--who) 45%, var(--panel)); border-left: 4px solid var(--who); background: color-mix(in srgb, var(--who) 11%, var(--panel)); }
   .job:hover { background: color-mix(in srgb, var(--who) 20%, var(--panel)); } .job b, .job span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .job b { font-size: 13.5px; color: var(--text); }
   .job.good span { color: var(--good); } .job.bad span, .job.ask span { color: var(--bad); } .job.bad, .job.ask { border-right: 4px solid var(--bad); }
-  .job, .arrow { transition: opacity .15s; } .faded { opacity: .18; }
   .key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 8px 2px; } .key span { margin-left: auto; } .swatch { width: 22px; border-top: 2px solid var(--dim); } .swatch.back { border-color: var(--bad); margin-left: 12px; }
   @media (prefers-reduced-motion: no-preference) {
     .job.live { animation: breathe 1.8s ease-in-out infinite; } @keyframes breathe { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--who) 22%, transparent); } }
@@ -320,12 +319,25 @@ const plainly = says => {
 };
 // The planner's job for this goal, if it has one now.
 const planning = goal => [...tasks.values()].find(t => t.goal === goal && t.kind === "plan" && ["ready", "leased"].includes(t.state));
+// Why a step is done again, in one line.
+function sentBack(t) {
+  if (!t?.strikes) return "";
+  const e = events.findLast(x => x.type === "task.returned" && x.task === t.id && x.body.strikes), v = byID[e?.cause], bad = v?.type === "verdict" ? v.body.checks.filter(c => !c.ok) : [];
+  const why = bad.slice(0, 2).map(c => `"${c.name}" ${/^It took longer than/.test(c.output) ? "took too long" : "did not pass"}`).join(", ") + (bad.length > 2 ? `, and ${bad.length - 2} more` : "");
+  return `Try ${t.strikes + 1}. It was sent back: ${why || lastLine(e?.body.why || "it failed")}`;
+}
+// What is going on, and whether you are needed, in words that need no other part of the page.
 function drawBusy() {
-  const on = [...runs.values()].filter(r => r.goal === chosen && r.state === "running"); $("busy").hidden = !on.length;
+  const g = goals.get(chosen), on = [...runs.values()].filter(r => r.goal === chosen && r.state === "running"), mine = stepsOf(chosen), job = {worker: "is building", verifier: "is checking", planner: "is working on the plan", guide: "is answering you"};
+  $("busy").hidden = !g || g.state !== "active" && !on.length;
+  if ($("busy").hidden) return;
+  const questions = [...tasks.values()].filter(t => t.goal === chosen && needsYou(t)).length + (g.offer ? 1 : 0);
   $("busy").replaceChildren(...on.map(r => {
-    const b = btn("", "", () => open({run: r.id}), whoSpan(r.agent), el("span", "small dim", "", since(r.at)), el("span", "small doing", plainly(r.says)));
-    b.style.setProperty("--who", color(r.agent)); b.title = `${r.brief.task}\n${r.says}`; return b;
-  }));
+    const t = tasks.get(r.task), n = mine.indexOf(t) + 1, role = r.brief.role, unread = role !== "guide" && role !== "verifier" && events.some(e => (e.type === (role === "planner" ? "revise" : "note")) && e.actor === "human" && e.goal === r.goal && e.at > r.at && (!e.task || e.task === r.task) && !events.some(h => h.type === "heard" && h.cause === e.id));
+    const more = [sentBack(t), unread ? "It has not read your message yet. That takes a few seconds, or at most one command." : ""].filter(Boolean).join(" · ");
+    const b = btn("", "", () => open({run: r.id}), el("span", "", "", whoSpan(r.agent), ` ${job[role]} `, ...(n ? [`step ${n} of ${mine.length}: `, el("b", "", t.title)] : [])), el("span", "small dim", "", since(r.at), " · ", plainly(r.says)), ...(more ? [el("span", "small dim", more)] : []));
+    b.style.setProperty("--who", color(r.agent)); b.title = r.says || ""; return b;
+  }), questions ? btn("small bad", `${questions === 1 ? "One question waits" : `${questions} questions wait`} for you`, () => showNeeds(true)) : el("p", "small dim", on.length ? "Nothing is needed from you." : "Nobody is working on this right now, and nothing is needed from you."));
 }
 function drawTabs() {
   const here = placeOf(tab); visited[here] = tab; $("views").hidden = PLACES[here].length < 2;
@@ -471,7 +483,7 @@ function drawChat(view) {
 // --- Team: one lane each, time runs to the right, an arrow for every handover. ---
 const LANE = 78, BAR = 50, seconds = (a, b) => (new Date(b) - new Date(a)) / 1000;
 const lasted = s => s < 60 ? `${Math.max(1, Math.round(s))}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`;
-let hot = 0, scroll = {left: 0, follow: true, goal: 0};
+let scroll = {left: 0, follow: true, goal: 0};
 
 // What happened in a goal, as bars (who, from, to) and the arrows between them.
 function story(goal) {
@@ -534,12 +546,6 @@ function place(bars) {
 }
 
 const svg = (tag, attrs) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
-const heat = () => { for (const n of document.querySelectorAll("#view [data-task]")) n.classList.toggle("faded", hot && +n.dataset.task !== hot); };
-const trace = (node, task) => { node.dataset.task = task || 0; return node; };
-for (const type of ["pointerover", "focusin"]) document.addEventListener(type, e => {
-  const task = +(e.target.closest?.("[data-task]")?.dataset.task ?? 0); if (task !== hot) { hot = task; heat(); }
-});
-
 function drawTeam(view) {
   if (!chosen) { view.append(el("p", "dim", "Start a goal to see who picks it up and how the work moves between them.")); }
   if (goals.get(chosen)?.offer) view.append(el("div", "said", "", ...proposal(byID[goals.get(chosen).offer])));
@@ -556,7 +562,7 @@ function drawTeam(view) {
   const lines = svg("svg", {width, height, "aria-hidden": "true"}); wide.append(lines);
   for (const a of arrows) {
     const x0 = a.from.x1, y0 = mid(a.from), x1 = a.to.x0 - 7, y1 = mid(a.to), bend = Math.max(24, Math.min(70, (x1 - x0) / 2)), age = Date.now() - new Date(a.at);
-    const d = `M${x0} ${y0} C${x0 + bend} ${y0} ${x1 - bend} ${y1} ${x1} ${y1}`, g = trace(svg("g", {class: "arrow" + (a.bad ? " back" : "")}), a.task);
+    const d = `M${x0} ${y0} C${x0 + bend} ${y0} ${x1 - bend} ${y1} ${x1} ${y1}`, g = svg("g", {class: "arrow" + (a.bad ? " back" : "")});
     g.append(svg("path", {d, pathLength: 1}), svg("path", {class: "tip", d: `M${x1 - 1} ${y1 - 5} l8 5 l-8 5 z`}));
     if (age < 1400) {    // just happened: draw the line and send a dot along it, picking up where the last redraw left off
       g.classList.add("fresh"); g.style.setProperty("--since", -age + "ms");
@@ -566,7 +572,7 @@ function drawTeam(view) {
   }
   for (const b of bars) {
     const live = b.end === undefined, time = lasted(seconds(b.at, b.until ?? new Date()));
-    const n = trace(btn(`job ${b.tone}` + (live ? " live" : ""), "", () => open(b.open), el("b", "", b.title), el("span", "small", b.note)), b.task);
+    const n = btn(`job ${b.tone}` + (live ? " live" : ""), "", () => open(b.open), el("b", "", b.title), el("span", "small", b.note));
     n.style.cssText = `left:${b.x0}px;top:${mid(b) - BAR / 2}px;width:${b.x1 - b.x0}px;height:${BAR}px;--who:${color(b.lane)}`;
     n.title = `${name(b.lane)}: ${b.title}${b.again ? " (another try)" : ""}\n${b.note}\n${clock(b.at)}, ${time}`;
     wide.append(n);
@@ -575,11 +581,10 @@ function drawTeam(view) {
   if (scroll.goal !== chosen) scroll = {left: 0, follow: true, goal: chosen};
   plot.scrollLeft = scroll.follow ? width : scroll.left;
   plot.onscroll = () => { scroll.left = plot.scrollLeft; scroll.follow = plot.scrollWidth - plot.clientWidth - plot.scrollLeft < 30; };
-  const key = el("p", "dim small key", "", el("i", "swatch"), "handed on", el("i", "swatch back"), "sent back or asked you", el("span", "", "Point at a bar or a task to follow it. Order is exact; long stretches are squeezed."));
+  const key = el("p", "dim small key", "", el("i", "swatch"), "handed on", el("i", "swatch back"), "sent back or asked you", el("span", "", "Each row is one agent, and time runs to the right. Click a bar to see that work."));
   view.append(key);
 
   drawPlan(view);
-  heat();
 }
 
 function drawConversation(view) {
@@ -625,10 +630,10 @@ function drawPlan(view) {
     const run = [...runs.values()].findLast(r => r.task === t.id && r.state === "running"), wait = (t.after || []).filter(id => tasks.get(id)?.state !== "verified").map(id => number(tasks.get(id)));
     const now = run ? [el("div", "small", "", whoSpan(run.agent), ` ${run.brief.role === "verifier" ? "is checking it" : "is building it"}, for `, since(run.at)), ...(run.says ? [el("div", "small dim clip", plainly(run.says))] : []),
       ...(run.saved ? [el("div", "small", `So far: ${sizes(run.saved)} (${run.saved.files.slice(0, 3).map(f => f.path).join(", ")}${run.saved.count > 3 ? " and more" : ""})`)] : [])] : [];
-    return trace(btn("step " + (needsYou(t) ? "asks" : run ? "active" : t.state), "", () => open(run ? {run: run.id} : {task: t.id}),
+    return btn("step " + (needsYou(t) ? "asks" : run ? "active" : t.state), "", () => open(run ? {run: run.id} : {task: t.id}),
       el("span", "small " + (t.state === "verified" ? "good" : needsYou(t) ? "bad" : run ? "now" : "dim"), `${number(t)} · ` + 
         {ready: wait.length ? "Waits for " + list(wait) : "Next", leased: "Being built", submitted: "Waits to be checked", verifying: "Being checked", verified: "✓ Works", blocked: withPlanner(t) ? "The planner is changing it" : "Needs you", abandoned: "Stopped"}[t.state]),
-      el("b", "", t.title), el("span", "small dim", t.plain || ""), ...now), t.id);
+      el("b", "", t.title), el("span", "small dim", t.plain || ""), ...now);
   };
   const bar = el("div", "progress"); bar.append(el("i")); bar.firstChild.style.width = 100 * done / mine.length + "%";
   view.append(el("h2", "", `Steps, ${done} of ${mine.length} done`), bar);
