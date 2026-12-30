@@ -83,8 +83,13 @@ func Report(s *store.Store, goal int64, files []string) (string, error) {
 			switch e.Type {
 			case "goal.added":
 				begin = at(e)
+			case "goal.reopened": // the time it lay finished does not count
+				begin = begin.Add(at(e).Sub(end))
 			case "goal.achieved", "goal.stopped":
 				end = at(e)
+				for _, t := range steps {
+					t.dropped = t.dropped || b.State == "achieved" && !t.done // the change was stopped, not the project
+				}
 			case "revise":
 				if e.Actor == "human" {
 					rounds++

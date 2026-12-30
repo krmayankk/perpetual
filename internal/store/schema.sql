@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS publication (
 CREATE TABLE IF NOT EXISTS legal (what TEXT, old TEXT, new TEXT, PRIMARY KEY (what, old, new));
 INSERT OR IGNORE INTO legal VALUES
   ('goal', 'active', 'achieved'), ('goal', 'active', 'stopped'),
+  ('goal', 'achieved', 'active'),  -- the owner wants to change it
   ('task', 'ready', 'leased'),
   ('task', 'leased', 'ready'),     ('task', 'leased', 'submitted'), ('task', 'leased', 'blocked'),
   ('task', 'leased', 'verified'),  -- a plan: it is checked as it is recorded

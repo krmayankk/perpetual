@@ -405,8 +405,11 @@ func (s *Store) Kill(r Request, goal int64) error {
 			if t.get(`SELECT state FROM goal WHERE id = ?`, []any{g}, &state); state != "active" {
 				continue
 			}
-			t.do(`UPDATE goal SET state = 'stopped', offer = '' WHERE id = ?`, g)
-			t.emit(Event{Type: "goal.stopped", Actor: "controller", Recipient: "human", Goal: g, Cause: event}, body{})
+			// What was finished before stays finished. Only the change to it ends.
+			state = "stopped"
+			t.get(`SELECT 'achieved' FROM event WHERE goal = ? AND type = 'goal.achieved' LIMIT 1`, []any{g}, &state)
+			t.do(`UPDATE goal SET state = ?, offer = '' WHERE id = ?`, state, g)
+			t.emit(Event{Type: "goal.stopped", Actor: "controller", Recipient: "human", Goal: g, Cause: event}, body{"state": state})
 		}
 		return event, nil
 	})

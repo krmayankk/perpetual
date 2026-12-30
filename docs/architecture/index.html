@@ -102,6 +102,9 @@
     <tr><td>Not started</td><td>Nobody notices</td></tr>
     <tr><td>Not mentioned</td><td>Carries on, undisturbed</td></tr>
   </table></div>
+  <h3>Changing a finished project</h3>
+  <p>"Finished" means that every step passed. If you write to the planner, the project opens again, and the same conversation follows. The planner reads what was built and proposes new steps on top. Each must pass its own checks and those of every step before it. When they pass, the project is finished again.</p>
+  <p>If you only asked something, turn the change down or stop it, the project is finished as before. Whatever passed its checks stays. A project that you stopped before it was ever finished does not come back.</p>
   <h3>Why it is built like this</h3>
   <ul>
     <li><b>You accept what you have seen.</b> The button names the version on your screen. If the plan changed meanwhile, or you have asked for something else, that version can no longer be accepted.</li>
@@ -310,6 +313,7 @@
     <tr><td>32</td><td>Watching an agent: its commands with their output, live, and a box to tell it something</td></tr>
     <tr><td>33</td><td>Containers that Docker finishes making after a kill are removed</td></tr>
     <tr><td>34</td><td>The plan as a conversation: it waits for your OK, and can be changed while it is built</td></tr>
+    <tr><td>35</td><td>A finished project can be changed and extended</td></tr>
   </table></div>
   <p><b>Not built yet:</b> signed evidence and deploying. Unless you choose Claude Code, the agents follow a script. What they build is real, and so are the checks. <code>PLAN.md</code> has the full design.</p>
 </section>

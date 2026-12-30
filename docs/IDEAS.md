@@ -5,10 +5,9 @@ What we decided to build, in this order, and why. [`UX.md`](UX.md) lists what is
 
 ## Next
 
-1. **Ask for a change to a finished project.** Say it in the chat, and it becomes a new checked step. Such a change goes through the planner and waits for an OK, as it does while a project is being built. First try: `soup https://www.yahoo.com` should answer "Tell me what to look for, such as `h3`", and a crawl should show how far it is and list each match once.
-2. **An agent resolves conflicts.** Today, when two steps change the same lines, the later one is thrown away and done again. An agent should combine them, and the checks run on the result as always.
-3. **Fewer false stops.** The planner corrects its own contradictory checks. Heavy checks get more time. At the spending limit an agent waits instead of stopping.
-4. **One box without a choice.** You just type, and the harness works out whether it is a question, a message to an agent or a change to the plan. It shows what it understood before it acts.
+1. **An agent resolves conflicts.** Today, when two steps change the same lines, the later one is thrown away and done again. An agent should combine them, and the checks run on the result as always.
+2. **Fewer false stops.** The planner corrects its own contradictory checks. Heavy checks get more time. At the spending limit an agent waits instead of stopping.
+3. **One box without a choice.** You just type, and the harness works out whether it is a question, a message to an agent or a change to the plan. It shows what it understood before it acts.
 
 ## Then
 
@@ -25,4 +24,5 @@ What we decided to build, in this order, and why. [`UX.md`](UX.md) lists what is
 ## For projects built with it
 
 - **Beautiful Soup in Go: ask in plain words.** "Partners at YC, with names and links." A model looks at the page once and writes the query. You see the result and say whether it is right. The query is then saved as a recipe that runs without a model, so it is free, fast and never made up. When the site changes, the model repairs the recipe. Loops such as "open each company" are a second step in the recipe, not a new language. Public pages first. Anything behind a login, such as email, needs its own thinking: a hostile email could try to give the model orders.
+- **A kind answer when the query is missing.** `soup https://www.yahoo.com` should say what to look for, with examples. A crawl should show how far it is and list each match once.
 - **Install it with one command.**

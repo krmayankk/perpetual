@@ -509,10 +509,12 @@ func fold(events []Event) map[string]string {
 			st[offer] = ""
 		}
 		switch e.Type {
+		case "goal.reopened":
+			st[goal] = "active"
 		case "goal.achieved":
 			st[goal] = "achieved"
 		case "goal.stopped":
-			st[goal], st[offer] = "stopped", ""
+			st[goal], st[offer] = b.State, ""
 			for k, g := range goalOf {
 				if g == e.Goal && st[k] != "verified" {
 					st[k] = "abandoned"
