@@ -173,12 +173,22 @@ func reply(w http.ResponseWriter, v any, err error) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// seen is the last thing of a stream that the page already has. The browser says so itself when it lost
+// contact, and the page does when it opens the stream again.
+func seen(r *http.Request) int64 {
+	last, err := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	if err != nil {
+		last, _ = strconv.ParseInt(r.FormValue("after"), 10, 64)
+	}
+	return last
+}
+
 // stream sends all of history, then new events as they happen. A page that reconnects carries on
 // from the last event it saw.
 func stream(w http.ResponseWriter, r *http.Request, s *store.Store, team []controller.Agent) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
-	last, _ := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	last := seen(r)
 	names, _ := json.Marshal(team)
 	fmt.Fprintf(w, "event: team\ndata: %s\n\n", names)
 	flush := http.NewResponseController(w)
