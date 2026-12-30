@@ -66,6 +66,7 @@ type Event struct {
 type Store struct {
 	db   *sql.DB
 	Home string // absolute
+	Live Live   // not stored
 }
 
 func Open(home string) (*Store, error) {
@@ -107,7 +108,7 @@ func Open(home string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db, home}, nil
+	return &Store{db: db, Home: home}, nil
 }
 
 // allowQuestions lets older data hold tasks of the kind "ask". SQLite cannot change a CHECK, so the table
@@ -600,6 +601,7 @@ type Report struct {
 	Type    string   `json:"type"` // progress | output | saved | heard | stuck | look | plan | handoff | verdict | reply
 	Text    string   `json:"text,omitempty"`
 	Call    string   `json:"call,omitempty"`    // progress, output: which command the output belongs to
+	What    string   `json:"what,omitempty"`    // live: what it is writing. This is shown and not stored
 	Command string   `json:"command,omitempty"` // progress: the whole command, when Text is a shorter version
 	Failed  bool     `json:"failed,omitempty"`  // output: the command did not succeed
 	Note    string   `json:"note,omitempty"`    // heard: which note it has read. Text is its answer, or empty
