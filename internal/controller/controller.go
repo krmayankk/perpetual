@@ -56,6 +56,7 @@ type Controller struct {
 
 	mu   sync.Mutex
 	busy map[string]*process // by agent name
+	over time.Time           // when a run in a sandbox last ended
 	wg   sync.WaitGroup
 }
 
@@ -75,6 +76,7 @@ func (c *Controller) Run(ctx context.Context) error {
 	if err := c.recover(); err != nil {
 		return err
 	}
+	c.wg.Go(func() { c.sweep(ctx) })
 	tick := time.NewTicker(c.Tick)
 	defer tick.Stop()
 	for {
@@ -92,6 +94,33 @@ func (c *Controller) Run(ctx context.Context) error {
 			c.wg.Wait()
 			return nil
 		case <-tick.C:
+		}
+	}
+}
+
+// sweep removes containers that turn up late. If a run is ended while Docker is still making its container, Docker
+// may finish making it after we looked. Nothing ever starts in it, but it would stay.
+func (c *Controller) sweep(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+		c.mu.Lock()
+		recent := time.Since(c.over) < time.Minute
+		c.mu.Unlock()
+		if !recent {
+			continue
+		}
+		// A run is recorded before its container is made, so one that is not running now is over.
+		err := sandbox.Remove(c.Store.Home, func(run int64) bool {
+			running, err := c.Store.Running()
+			_, on := running[run]
+			return err == nil && !on
+		})
+		if err != nil {
+			log.Print("controller: ", err)
 		}
 	}
 }
@@ -248,6 +277,9 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 		endAll(c.Store, mine)
 		if a.Sandbox != nil {
 			sandbox.Remove(c.Store.Home, mine)
+			c.mu.Lock()
+			c.over = time.Now()
+			c.mu.Unlock()
 		}
 	}()
 
