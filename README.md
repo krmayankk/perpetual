@@ -35,9 +35,7 @@ Its first try at negative numbers crashes, so you can see the verifier send it b
 | Where | Shows |
 | --- | --- |
 | **Chat** | Ask anything about a goal, such as "what is going on?" or "how do I use it?". The guide answers, and can run what was built. Or tell the agents what should be different: they hear it while they work, and answer |
-| **Work** | |
-| Steps | What is being built, in stages, how far it is, and who is on it |
-| Timeline | A lane for you and each agent, with an arrow for every handover. Point at a task to follow it |
+| **Work** | A lane for you and each agent, with an arrow for every handover. Below it the steps in stages: how far each is, and who is on it. Point at a step to follow it |
 | **Result** | |
 | Files | What was built and passed its checks |
 | Terminal | A shell in your own copy of the project, or of a step that is not finished, with commands to try |
@@ -47,7 +45,7 @@ Its first try at negative numbers crashes, so you can see the verifier send it b
 | Every event | As stored, and the event that caused it |
 | State | The harness's own tables: tasks, leases, runs, inbox |
 
-Click anything for its details. Put `(get stuck)` in a goal to see an agent stop and ask you something,
+Whoever is working is shown above every view. Click anything for its details. Put `(get stuck)` in a goal to see an agent stop and ask you something,
 or `(try to escape)` to see one really try to get out of its sandbox.
 
 ### With Claude Code

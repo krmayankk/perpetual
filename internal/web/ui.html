@@ -51,18 +51,18 @@
   textarea { width: 100%; min-height: 62px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
   .row { display: flex; gap: 8px; } .row > * { flex: 1; }
 
-  #say { grid-row: 4; padding: 12px 20px; background: var(--panel); } #say[hidden] { display: none; } #say .row { justify-content: flex-end; align-items: center; } #say .row > * { flex: none; } #say .row span { margin-right: auto; }
+  #say { grid-row: 5; padding: 12px 20px; background: var(--panel); } #say[hidden] { display: none; } #say .row { justify-content: flex-end; align-items: center; } #say .row > * { flex: none; } #say .row span { margin-right: auto; }
   #say textarea { field-sizing: content; min-height: 44px; max-height: 30vh; } .talk { max-width: 860px; display: grid; gap: 14px; }
   .said { padding: 10px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); overflow-wrap: anywhere; min-width: 0; } .said.mine { justify-self: end; max-width: 85%; background: color-mix(in srgb, var(--accent) 12%, var(--panel)); white-space: pre-wrap; }
   .said p { margin: 0 0 8px; } .said p:last-child { margin: 0; } .said ul { margin: 4px 0 8px; padding-left: 20px; } .said code { font: 12.5px ui-monospace, monospace; background: var(--raise); padding: 1px 4px; border-radius: 4px; }
   .block { position: relative; } .block pre { padding-right: 74px; } .block button { position: absolute; top: 6px; right: 6px; padding: 2px 10px; font-size: 12px; }
   .news { text-align: center; } .try { display: flex; flex-wrap: wrap; gap: 8px; }
   #to { min-width: 0; max-width: 60%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); } #sayerror { flex: 1; }
-  #term { grid-row: 3; display: flex; flex-direction: column; gap: 10px; padding: 14px 20px; min-height: 0; min-width: 0; } #term[hidden], #view[hidden] { display: none; }
+  #term { grid-row: 4; display: flex; flex-direction: column; gap: 10px; padding: 14px 20px; min-height: 0; min-width: 0; } #term[hidden], #view[hidden] { display: none; }
   #term .tools { align-items: center; } #term .tools > * { flex: none; } #folder { flex: 1 !important; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; } #whose { max-width: 40%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
   #tries { max-height: 92px; overflow-y: auto; } #tries button { font: 12.5px ui-monospace, monospace; padding: 4px 10px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #termnote { margin: 0; } #termnote:empty { display: none; }
   #screen { flex: 1; min-height: 160px; overflow: hidden; background: #11161c; border-radius: 9px; padding: 10px 4px 10px 12px; }
-  main { display: grid; grid-template: auto auto 1fr auto / 1fr; min-width: 0; min-height: 0; }
+  main { display: grid; grid-template: auto auto auto 1fr auto / 1fr; min-width: 0; min-height: 0; }
   #demo { margin: 0; padding: 8px 20px; border-bottom: 1px solid var(--line); } #demo[hidden] { display: none; }
   .link[aria-current] { font-weight: 700; text-decoration: underline; } .filters .link { display: inline-block; }
   #banner { padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--raise); } #banner:empty { display: none; }
@@ -73,7 +73,9 @@
   #needs { position: fixed; top: 62px; right: 18px; z-index: 5; width: min(560px, calc(100vw - 36px)); max-height: calc(100vh - 90px); overflow: auto; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px #0005; background: var(--panel); } #needs[hidden] { display: none; } .ask h2 { margin: 0 0 4px; font-size: 16px; } .ask p { margin: 4px 0; max-width: 75ch; } .ask .row { display: flex; gap: 8px; margin: 8px 0; } .ask .row button, .ask form button { width: auto; flex: none; } .ask summary { cursor: pointer; margin: 6px 0; } .ask form[hidden] { display: none; }
   .raise { display: flex !important; align-items: center; gap: 8px; border: 0; padding: 4px 0; } .raise input { width: 110px; flex: none !important; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: inherit; font: inherit; } .raise button { width: auto; } #money:disabled { color: var(--dim); text-decoration: none; }
   .ask form { display: flex; gap: 8px; padding: 8px 0 0; border: 0; } .ask input { flex: 1; min-width: 0; font: inherit; color: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
-  nav { padding: 10px 20px 0; } nav > div { display: flex; flex-wrap: wrap; gap: 4px; } nav > [hidden], nav button[hidden] { display: none; } #places { border-bottom: 1px solid var(--line); margin: 0 -20px; padding: 0 20px; }
+  #busy { grid-row: 2; display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 20px 0; min-width: 0; } #busy[hidden] { display: none; }
+  #busy button { display: flex; gap: 8px; align-items: baseline; flex: 1 1 260px; max-width: 520px; min-width: 0; text-align: left; border-left: 4px solid var(--who); padding: 6px 12px; } #busy button > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 100%; } #busy .doing { flex: 1 1 0; min-width: 0; }
+  nav { grid-row: 3; padding: 10px 20px 0; } nav > div { display: flex; flex-wrap: wrap; gap: 4px; } nav > [hidden], nav button[hidden] { display: none; } #places { border-bottom: 1px solid var(--line); margin: 0 -20px; padding: 0 20px; }
   #views { padding-top: 10px; } #views button { border: 1px solid transparent; border-radius: 7px; padding: 4px 10px; } #views button[aria-selected=true] { border-color: var(--line); background: var(--panel); }
   .stage { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 8px; margin: 6px 0; }
   .step { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 10px 14px; border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 9px; background: var(--panel); min-width: 0; white-space: normal; }
@@ -81,7 +83,7 @@
   .progress { height: 6px; border-radius: 3px; background: var(--line); margin: 0 0 14px; overflow: hidden; } .progress i { display: block; height: 100%; background: var(--good); }
   nav button { border: 0; background: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 10px 9px; color: var(--dim); }
   nav button[aria-selected=true] { color: var(--text); border-color: var(--accent); font-weight: 600; }
-  #view { overflow: auto; padding: 18px 20px 40px; grid-row: 3; }
+  #view { overflow: auto; padding: 18px 20px 40px; grid-row: 4; }
 
   #board { display: grid; grid-template-columns: 200px 1fr; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
   .heads { border-right: 1px solid var(--line); } .plot { overflow-x: auto; } .wide { position: relative; min-width: 100%; }
@@ -103,7 +105,7 @@
   }
   @media (prefers-reduced-motion: reduce) { .dot { display: none; } }
   h2 { font-size: 15px; margin: 28px 0 10px; }
-  .now { color: var(--accent); font-weight: 600; } .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .task > div { min-width: 0; }
+  .step .now { color: var(--accent); font-weight: 600; } .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .task > div { min-width: 0; }
   .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; font-size: 12px; color: var(--dim); }
   .steps span { border-top: 4px solid var(--raise); padding-top: 3px; } .steps .past { border-color: var(--good); }
   .steps .here { border-color: var(--accent); color: var(--text); font-weight: 600; } .steps .stuck { border-color: var(--bad); color: var(--bad); font-weight: 600; }
@@ -135,6 +137,7 @@
 </aside>
 <main>
   <div><div id="error" class="bad small" role="alert"></div><div id="title" hidden><h2></h2><span class="small"></span><button type="button" id="stopgoal">Stop this goal</button><details class="small"><summary class="dim">What you asked for</summary><p></p></details></div><div id="banner" role="status"></div><p id="demo" hidden><b>Demo team.</b> It follows a script and builds the same small calculator whatever you ask for. The files, checks and handovers are real.</p></div>
+  <div id="busy" aria-label="Who is working" hidden></div>
   <nav><div id="places" role="tablist"></div><div id="views" role="tablist" aria-label="Views"></div></nav>
   <div id="view"></div>
   <div id="term" hidden>
@@ -257,15 +260,23 @@ const tone = e => e.type === "verdict" ? (e.body.pass ? "good" : "bad") : /block
 // --- Views ---
 // Four places, by what you came for. Each view keeps its own address, and a place opens where you left it.
 const TABS = {
-  chat: ["Chat", drawChat], plan: ["Steps", drawPlan], team: ["Timeline", drawTeam], files: ["Files", drawFiles], terminal: ["Terminal", () => {}], results: ["Report", drawResults],
+  chat: ["Chat", drawChat], team: ["Work", drawTeam], files: ["Files", drawFiles], terminal: ["Terminal", () => {}], results: ["Report", drawResults],
   conversation: ["Messages between agents", drawConversation], record: ["Every event", drawRecord], state: ["State", drawState],
 };
-const PLACES = {Chat: ["chat"], Work: ["plan", "team"], Result: ["files", "terminal", "results"], "Behind the scenes": ["conversation", "record", "state"]};
+const PLACES = {Chat: ["chat"], Work: ["team"], Result: ["files", "terminal", "results"], "Behind the scenes": ["conversation", "record", "state"]};
 const placeOf = key => Object.keys(PLACES).find(p => PLACES[p].includes(key)), visited = Object.fromEntries(Object.entries(PLACES).map(([p, keys]) => [p, keys[0]]));
 const go = key => { tab = key; remember(); draw(); };
 for (const [place, keys] of Object.entries(PLACES)) {
   const b = btn("", place, () => go(visited[place])); b.role = "tab"; b.dataset.place = place; $("places").append(b);
   if (keys.length > 1) for (const key of keys) { const v = btn("", TABS[key][0], () => go(key)); v.role = "tab"; v.dataset.tab = key; $("views").append(v); }
+}
+// Who is at work on this project, on every tab. One click shows what that agent is doing.
+function drawBusy() {
+  const on = [...runs.values()].filter(r => r.goal === chosen && r.state === "running"); $("busy").hidden = !on.length;
+  $("busy").replaceChildren(...on.map(r => {
+    const b = btn("", "", () => open({run: r.id}), whoSpan(r.agent), el("span", "small dim", "", since(r.at)), el("span", "small doing", r.says || "Reading its brief"));
+    b.style.setProperty("--who", color(r.agent)); b.title = `${r.brief.task}\n${r.says}`; return b;
+  }));
 }
 function drawTabs() {
   const here = placeOf(tab); visited[here] = tab; $("views").hidden = PLACES[here].length < 2;
@@ -410,7 +421,7 @@ function place(bars) {
 }
 
 const svg = (tag, attrs) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
-const heat = () => { for (const n of document.querySelectorAll("#board [data-task]")) n.classList.toggle("faded", hot && +n.dataset.task !== hot); };
+const heat = () => { for (const n of document.querySelectorAll("#view [data-task]")) n.classList.toggle("faded", hot && +n.dataset.task !== hot); };
 const trace = (node, task) => { node.dataset.task = task || 0; return node; };
 for (const type of ["pointerover", "focusin"]) document.addEventListener(type, e => {
   const task = +(e.target.closest?.("[data-task]")?.dataset.task ?? 0); if (task !== hot) { hot = task; heat(); }
@@ -453,15 +464,7 @@ function drawTeam(view) {
   const key = el("p", "dim small key", "", el("i", "swatch"), "handed on", el("i", "swatch back"), "sent back or asked you", el("span", "", "Point at a bar or a task to follow it. Order is exact; long stretches are squeezed."));
   view.append(key);
 
-  const mine = [...tasks.values()].filter(t => t.goal === chosen && t.kind === "work"), about = events.findLast(e => e.type === "plan" && e.goal === chosen)?.body.about;
-  if (about?.name) view.append(el("h2", "", about.name), el("p", "", about.what), btn("link", "See what it is for, and the plan", () => { tab = "plan"; remember(); draw(); }));
-  if (mine.length) view.append(el("h2", "", "Tasks in goal " + chosen)); else if (chosen) view.append(el("p", "dim", "The planner is working out the tasks."));
-  for (const t of mine) {
-    const at = {ready: 0, leased: 1, submitted: 2, verifying: 2, verified: 3}[t.state], steps = el("div", "steps");
-    ["Waiting", "Being built", "Being checked", "Verified"].forEach((s, i) => steps.append(el("span", at === undefined ? (i ? "" : "stuck") : i < at || at === 3 ? "past" : i === at ? "here" : "",
-      at === undefined && !i ? (t.state === "blocked" ? "Needs you" : "Stopped") : s)));
-    view.append(trace(btn("task", "", () => open({task: t.id}), el("div", "", t.title, el("div", "small dim", waitingFor(t).length && at === 0 ? "Needs " + waitingFor(t).join(" and ") : t.strikes ? `Rejected ${t.strikes === 1 ? "once" : t.strikes + " times"}` : "")), steps), t.id));
-  }
+  drawPlan(view);
   heat();
 }
 
@@ -495,7 +498,7 @@ function drawRecord(view) {
 // --- Plan: what is being built, for someone who did not write it. ---
 const allSteps = new Set; // goals for which the finished steps are shown too
 function drawPlan(view) {
-  if (!chosen) return view.append(el("p", "dim", "Start a goal to see its plan."));
+  if (!chosen) return;
   const plan = events.findLast(e => e.type === "plan" && e.goal === chosen), mine = [...tasks.values()].filter(t => t.goal === chosen && t.kind === "work");
   if (!plan) return view.append(el("p", "dim", "The planner is still working out what to build."));
   const a = plan.body.about;
@@ -508,10 +511,10 @@ function drawPlan(view) {
     const run = [...runs.values()].findLast(r => r.task === t.id && r.state === "running"), wait = (t.after || []).filter(id => tasks.get(id)?.state !== "verified").map(id => number(tasks.get(id)));
     const now = run ? [el("div", "small", "", whoSpan(run.agent), ` ${run.brief.role === "verifier" ? "is checking it" : "is building it"}, for `, since(run.at)), ...(run.says ? [el("div", "small dim clip", run.says)] : []),
       ...(run.saved ? [el("div", "small", `So far: ${sizes(run.saved)} (${run.saved.files.slice(0, 3).map(f => f.path).join(", ")}${run.saved.count > 3 ? " and more" : ""})`)] : [])] : [];
-    return btn("step " + (t.state === "blocked" ? "asks" : run ? "active" : t.state), "", () => open(run ? {run: run.id} : {task: t.id}),
+    return trace(btn("step " + (t.state === "blocked" ? "asks" : run ? "active" : t.state), "", () => open(run ? {run: run.id} : {task: t.id}),
       el("span", "small " + (t.state === "verified" ? "good" : t.state === "blocked" ? "bad" : run ? "now" : "dim"), `${number(t)} · ` + 
         {ready: wait.length ? "Waits for " + list(wait) : "Next", leased: "Being built", submitted: "Waits to be checked", verifying: "Being checked", verified: "✓ Works", blocked: "Needs you", abandoned: "Stopped"}[t.state]),
-      el("b", "", t.title), el("span", "small dim", t.plain || ""), ...now);
+      el("b", "", t.title), el("span", "small dim", t.plain || ""), ...now), t.id);
   };
   const bar = el("div", "progress"); bar.append(el("i")); bar.firstChild.style.width = 100 * done / mine.length + "%";
   view.append(el("h2", "", `Steps, ${done} of ${mine.length} done`), bar);
@@ -830,7 +833,7 @@ function draw() {
     $("stopgoal").hidden = !active; full.lastChild.textContent = now.text;
   }
   if (!goals.size) $("goals").append(el("p", "dim", "Nothing yet. Start with New goal and watch the team pick it up."));
-  drawTabs();
+  drawTabs(); drawBusy();
   const view = $("view"), stick = ["conversation", "chat"].includes(tab) && view.scrollHeight - view.scrollTop - view.clientHeight < 60, top = view.scrollTop;
   const focus = document.activeElement?.closest("#view") && [...view.querySelectorAll("button, input, select, tr")].indexOf(document.activeElement);
   view.replaceChildren(); TABS[tab][1](view);
@@ -839,7 +842,7 @@ function draw() {
   drawDrawer(); drawNeeds(); drawTerminal(); drawTo();
 }
 const fromHash = () => {
-  const [view, kind, id] = location.hash.slice(1).split("/"); tab = Object.hasOwn(TABS, view) ? view : "chat";
+  const [view, kind, id] = location.hash.slice(1).split("/"); tab = Object.hasOwn(TABS, view) ? view : view === "plan" ? "team" : "chat"; // the plan had a view of its own once
   drawer = ["event", "task", "run", "agent"].includes(kind) && id ? {[kind]: kind === "agent" ? id : +id} : null; draw();
 };
 addEventListener("hashchange", fromHash);
@@ -891,7 +894,7 @@ follow("/events", {
 }, () => { $("banner").textContent = "Lost contact with the harness. Trying again. To stop it, run: perpetual kill"; });
 setInterval(() => {
   const live = [...runs.values()].some(r => r.state === "running") || asks.size;
-  if (!document.hidden && (tab === "state" || tab === "team" && live)) draw();
+  if (!document.hidden && (tab === "state" || tab === "team" && live)) draw(); else if (!document.hidden && live) drawBusy();
 }, 1000);
 fromHash();
 </script>
