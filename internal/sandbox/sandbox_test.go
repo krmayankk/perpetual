@@ -298,6 +298,41 @@ func TestClaudeCodeBuildsTheGoal(t *testing.T) {
 	}
 }
 
+// The real Claude Code hears the owner while a command is running, answers, and carries on in the same run.
+func TestAWorkerHearsTheOwnerWhileItWorks(t *testing.T) {
+	needClaude(t)
+	home := t.TempDir()
+	s := open(t, home)
+	must(t, s.AddGoal(store.Request{Source: "t", ID: "1"}, "Build a calculator "+fake.SlowWord))
+	harness(t, home, "5ms", "--agents", "claude", "--provider", "fake", "--budget", "20")
+	var run, task int64
+	eventually(t, "a worker runs something", time.Minute, func() bool {
+		events, _ := s.Events(0, 1e6)
+		for _, e := range events {
+			if e.Type == "progress" && strings.Contains(string(e.Body), "Running: sleep 3") {
+				run, task = e.Run, e.Task
+				return true
+			}
+		}
+		return false
+	})
+	must(t, s.AddNote(store.Request{Source: "t", ID: "n"}, 1, task, "Use fewer files"))
+	var words []string
+	eventually(t, "it hands over", time.Minute, func() bool {
+		events, _ := s.Events(0, 1e6)
+		words = nil
+		for _, e := range events {
+			if e.Run == run && (e.Type == "heard" || e.Type == "handoff") {
+				words = append(words, e.Type+" "+string(e.Body))
+			}
+		}
+		return len(words) > 0 && strings.HasPrefix(words[len(words)-1], "handoff")
+	})
+	if len(words) != 3 || !strings.Contains(words[0], `"text":""`) || !strings.Contains(words[1], "I did get your message") {
+		t.Errorf("%q", words)
+	}
+}
+
 func TestAWorkerThatStopsToAskKeepsItsFiles(t *testing.T) {
 	needClaude(t)
 	home := t.TempDir()

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -662,5 +663,68 @@ func TestAUsedUpBudgetAsksOnceAndRaisingItCarriesOn(t *testing.T) {
 	}
 	if _, err := s.Reserve(g.Run, g.Fence, 200); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestANoteReachesOnlyWhomItIsFor(t *testing.T) {
+	s := open(t)
+	n := 0
+	note := func(goal, task int64, text string) error {
+		n++
+		return s.AddNote(Request{"t", fmt.Sprint("note", n)}, goal, task, text)
+	}
+	texts := func(goal, task, after int64) (out []string) {
+		notes, err := s.Notes(goal, task, after)
+		must(t, err)
+		for _, n := range notes {
+			out = append(out, n.Text)
+		}
+		return out
+	}
+	must(t, s.AddGoal(Request{"t", "1"}, "one"))
+	must(t, s.AddGoal(Request{"t", "2"}, "two"))
+	must(t, note(1, 0, "before"))
+	g := mustNext(t, s, "planner")
+	if !slices.Equal(g.Brief.Notes, []string{"before"}) || texts(g.Goal, g.Task, g.Noted) != nil {
+		t.Error("a note in the brief is sent again", g.Brief.Notes)
+	}
+	accept(t, s, g, Report{Type: "plan", Tasks: []Draft{{Key: "a", Title: "a", Proof: "p", Checks: []Command{{"c", "true"}}}, {Key: "b", Title: "b", Proof: "p", Checks: []Command{{"c", "true"}}}}})
+	one, two := mustNext(t, s, "worker"), mustNext(t, s, "worker")
+	must(t, note(1, 0, "all"))
+	must(t, note(1, one.Task, "only one"))
+	if got := texts(1, one.Task, one.Noted); !slices.Equal(got, []string{"all", "only one"}) {
+		t.Error(got)
+	}
+	if got := texts(1, two.Task, two.Noted); !slices.Equal(got, []string{"all"}) {
+		t.Error(got)
+	}
+	if got := texts(2, 0, 0); got != nil {
+		t.Error("the other goal got", got)
+	}
+	notes, _ := s.Notes(1, one.Task, one.Noted)
+	if done, err := s.Accept(one.Run, one.Fence, Report{Type: "heard", Note: notes[1].ID, Text: "ok"}); done || err != nil {
+		t.Error("answering ended the run:", done, err)
+	}
+	if _, err := s.Accept(two.Run, two.Fence, Report{Type: "heard", Note: notes[1].ID}); !errors.Is(err, ErrInvalid) {
+		t.Error("it answered a note for somebody else:", err)
+	}
+	// The next one to try gets what was said to the last, and only that.
+	must(t, s.Fail(one.Run, "lost", "x"))
+	must(t, s.Fail(two.Run, "lost", "x"))
+	for range 2 {
+		g, want := mustNext(t, s, "worker"), []string{"before", "all"}
+		if g.Task == one.Task {
+			want = append(want, "only one")
+		}
+		if !slices.Equal(g.Brief.Notes, want) {
+			t.Error(g.Task, g.Brief.Notes)
+		}
+	}
+	if err := note(2, one.Task, "x"); !errors.Is(err, ErrGone) {
+		t.Error("a task of another goal:", err)
+	}
+	must(t, s.Kill(Request{"t", "k"}, 1))
+	if err := note(1, one.Task, "x"); !errors.Is(err, ErrGone) {
+		t.Error("a stopped goal:", err)
 	}
 }

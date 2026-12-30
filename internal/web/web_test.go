@@ -54,7 +54,7 @@ func history(t *testing.T) *store.Store {
 	do(s.Release(req()))
 	do(s.SetBudget(req(), 5e6))
 	do(s.AddGoal(req(), hostile, "*"))
-	do(s.AddNote(req(), 1, "a note"))
+	do(s.AddNote(req(), 1, 0, "a note"))
 	p := project.Open(s.Home)
 	head, err := p.Start(1)
 	do(err)
@@ -62,6 +62,10 @@ func history(t *testing.T) *store.Store {
 	do(err)
 	g := next("planner")
 	report(g, store.Report{Type: "look", Text: hostile, URLs: []string{"https://" + hostile}})
+	do(s.AddNote(req(), 1, 0, hostile))
+	notes, err := s.Notes(1, g.Task, g.Noted)
+	do(err)
+	report(g, store.Report{Type: "heard", Note: notes[0].ID, Text: hostile})
 	do(s.Saved(g, commit, []fetch.Page{{URL: hostile, File: "<b>x", Bytes: 5}, {URL: hostile, Why: hostile}}))
 	g = next("planner")
 	report(g, store.Report{Type: "progress", Text: hostile})
@@ -174,7 +178,7 @@ func TestEveryEventCanBeSeenOnThePage(t *testing.T) {
 					t.Error("the plan is missing")
 				}
 			case "chat":
-				for _, want := range []string{"<b class=\"\">bold &lt;img", "<code class=\"\">code &lt;img", "$ run &lt;img", ">Copy</button>", "The end * of `it", "Stopped", "To the team: "} {
+				for _, want := range []string{"<b class=\"\">bold &lt;img", "<code class=\"\">code &lt;img", "$ run &lt;img", ">Copy</button>", "The end * of `it", "Stopped", "To everyone working: "} {
 					if !strings.Contains(dom, want) {
 						t.Errorf("%q is missing", want)
 					}

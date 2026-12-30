@@ -30,13 +30,24 @@ const lookAt, lookWhy = "https://example.com/", "To see a real page before plann
 // Run plays one role. pace is how long each step takes.
 func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 	var b store.Brief
-	if err := json.NewDecoder(in).Decode(&b); err != nil {
+	lines := json.NewDecoder(in)
+	if err := lines.Decode(&b); err != nil {
 		return err
 	}
 	enc := json.NewEncoder(out)
+	notes := make(chan store.Note, 100)
+	go func() {
+		for n := (store.Note{}); lines.Decode(&n) == nil; n = (store.Note{}) {
+			notes <- n
+		}
+	}()
 	say := func(text string) {
 		enc.Encode(store.Report{Type: "progress", Text: text})
 		time.Sleep(pace)
+		for len(notes) > 0 { // between two steps, as a real agent does
+			n := <-notes
+			enc.Encode(store.Report{Type: "heard", Note: n.ID, Text: "I have read it, but I follow a script, so I carry on as before."})
+		}
 	}
 	if n := len(b.Notes); n > 0 && b.Role != "guide" {
 		say("I have your note: " + b.Notes[n-1])
