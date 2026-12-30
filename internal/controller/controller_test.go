@@ -535,6 +535,30 @@ func TestThePageTakesCommandsOnlyFromItself(t *testing.T) {
 		}
 	}
 	s := open(t, home)
+	latest := func(n int) (id string) { // the n-th plan
+		eventually(t, "a plan", func() bool { return count(t, s, "plan") == n })
+		events, _ := s.Events(0, 1000)
+		for _, e := range events {
+			if e.Type == "plan" {
+				id = e.ID
+			}
+		}
+		return id
+	}
+	first := latest(1)
+	if got := send(`{"id":"2","do":"revise","goal":1,"text":"leave out brackets"}`, ours); got != 200 {
+		t.Fatal(got)
+	}
+	second := latest(2)
+	if got := send(`{"id":"3","do":"accept","goal":1,"plan":"`+first+`"}`, ours); got == 200 {
+		t.Error("a plan that was replaced could be accepted")
+	}
+	if got := send(`{"id":"4","do":"accept","goal":1,"plan":"`+second+`"}`, nil); got != 403 {
+		t.Error("another site could accept a plan:", got)
+	}
+	if got := send(`{"id":"5","do":"accept","goal":1,"plan":"`+second+`"}`, ours); got != 200 {
+		t.Fatal(got)
+	}
 	eventually(t, "the goal is achieved", func() bool { return count(t, s, "goal.achieved") == 1 })
 	if n := count(t, s, "goal.added"); n != 1 {
 		t.Fatalf("%d goals from one request sent twice", n)
