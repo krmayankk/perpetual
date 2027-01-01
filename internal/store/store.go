@@ -1054,8 +1054,13 @@ func (s *Store) Commit(goal, task int64) (commit string, err error) {
 	return commit, nil
 }
 
-// ErrLate is in the reason when a run is ended because its time is up.
-var ErrLate = errors.New("the time for one try is up")
+// Late is how a run ends when its time is up. It is recorded as failed, but it says nothing against the work.
+const Late = "late"
+
+// lastStrike says whether one more failure would make the task wait for a person.
+func (t *tx) lastStrike(task int64) bool {
+	return t.get(`SELECT 1 FROM task WHERE id = ? AND strikes + 1 >= ?`, []any{task, maxStrikes}, new(int))
+}
 
 // late lets a new worker carry on with the files of one whose time is up. That is no failure, so it is not a strike.
 // But it costs money, so after a few times in a row the owner decides.
@@ -1083,11 +1088,6 @@ func (t *tx) strike(goal, task int64, back, cause, why string) {
 	}
 	var strikes int64
 	t.get(`UPDATE task SET strikes = strikes + 1 WHERE id = ? RETURNING strikes`, []any{task}, &strikes)
-	if strikes >= maxStrikes && strings.Contains(why, ErrLate.Error()) {
-		t.block(goal, task, cause, Report{Problem: "it needs more time", Text: fmt.Sprintf("The time for one try was up, and this was try %d.", strikes),
-			Need: "Should they try again?", Recommend: "Try again, and keep it simpler, so that it fits into the time.", Details: why}.question())
-		return
-	}
 	if strikes >= maxStrikes {
 		t.block(goal, task, cause, Report{Problem: fmt.Sprintf("It failed %d times", strikes), Text: "Agents tried this step again and again, and it still does not pass.",
 			Need: "What should they do differently?", Details: why}.question())
@@ -1167,6 +1167,10 @@ func (t *tx) block(goal, task int64, cause string, question body) {
 // Fail ends a run that gave no usable result. Lost runs were cut off by us, so they do not count
 // against the task.
 func (s *Store) Fail(run int64, state, why string) error {
+	late := state == Late
+	if late {
+		state = "failed"
+	}
 	return s.write(func(t *tx) error {
 		var goal, task int64
 		var role, started string
@@ -1181,8 +1185,13 @@ func (s *Store) Fail(run int64, state, why string) error {
 				Need: "How much may be used in all?", Details: why}.question())
 			return nil
 		}
-		if strings.Contains(why, ErrLate.Error()) && role == "worker" {
+		if late && role == "worker" {
 			t.late(goal, task, started, why)
+			return nil
+		}
+		if late && t.lastStrike(task) { // a planner keeps no files, so its try is lost
+			t.block(goal, task, started, Report{Problem: "it needs more time", Text: fmt.Sprintf("The time for one try was up, and this was try %d.", maxStrikes),
+				Need: "Should they try again?", Recommend: "Try again, and keep it simpler, so that it fits into the time.", Details: why}.question())
 			return nil
 		}
 		if state == "failed" {
