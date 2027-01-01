@@ -525,10 +525,12 @@ func (c *Controller) files(g *store.Grant) (*files, error) {
 		return nil, err
 	}
 	if g.Brief.Role == "planner" || g.Brief.Role == "guide" {
-		if g.Head == "" {
+		if f.commit = g.Head; g.Work != "" { // for a guide, the files of a step that is stuck
+			f.commit = g.Work
+		}
+		if f.commit == "" { // for a planner, the pages it asked for
 			return f, nil
 		}
-		f.commit = g.Head // for a planner, the pages it asked for
 		return f, c.pack(g, f)
 	}
 	head := g.Head

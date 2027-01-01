@@ -607,7 +607,7 @@ func TestAQuestionIsAnsweredAndChangesNothing(t *testing.T) {
 		t.Fatal(state())
 	}
 	g = mustNext(t, s, "guide")
-	if len(g.Brief.Earlier) != 1 || !strings.Contains(g.Brief.Earlier[0], "sawing") || !strings.Contains(g.Brief.Status, "git clone") {
+	if !strings.HasSuffix(strings.Join(g.Brief.Earlier, "|"), "|The owner: what is going on?|You: sawing") || !strings.Contains(g.Brief.Status, "git clone") {
 		t.Errorf("%+v", g.Brief)
 	}
 	// Stopping everything also stops an answer about a goal that has ended.

@@ -119,7 +119,7 @@
 
 <section id="chat" data-title="Asking a question">
   <h2>Asking a question</h2>
-  <p>You can ask about a goal at any time, also after it has ended. The guide answers. It is an agent like the others, with one difference: nothing it says changes the work.</p>
+  <p>You can ask about a goal at any time, also after it has ended. The guide answers. It is an agent like the others, with one difference: it cannot change the work itself.</p>
   <figure id="fig-chat"></figure>
   <h3>Telling an agent something while it works</h3>
   <figure id="fig-steer"></figure>
@@ -128,10 +128,10 @@
   <h3>Why a question is a task</h3>
   <p>We could have let the page call a model directly. As a task, a question gets what every task has: a sandbox, the spending limit, the stop button, a place in the record, and a second try after a crash. It never holds up the goal, because only the plan and its steps count towards finishing.</p>
   <h3>What the guide knows</h3>
-  <p>The state of every step, the last things the working agents said, your last questions, and the files that passed their checks. It gets a copy of those files, so it can run the program and show you what really came out. The copy is thrown away.</p>
+  <p>The state of every step, how each unfinished try ended and why, the last things the agents said or ran, the plan that waits for you, and your conversation with everybody so far. And the files that passed their checks, or if one step is stuck, its unfinished files. It gets a copy of those files, so it can run the program and show you what really came out. The copy is thrown away.</p>
   <h3>What it does not do</h3>
   <ul>
-    <li>It cannot change the plan, the files or the limit. If you type something it cannot settle by answering, it passes your message on, word for word: to the planner if you want something changed, or to the workers if it is a hint. A changed plan still waits for your OK. It can pass on only what you typed yourself.</li>
+    <li>It cannot change the plan, the files or the limit. If you type something it cannot settle by answering, it passes your message on, word for word: to the planner if you want something changed, or to the workers if it is a hint. A changed plan still waits for your OK. If you agree to a plan, or answer a step that waits, you get a button for it. We could have acted on the words alone, but a guide that misunderstands would then spend your money. It can pass on only what you typed yourself.</li>
     <li>It sees the state from when it starts to answer, and does not follow along after that.</li>
     <li>It is a model, so it can be wrong. What decides that a step is done is still the checks.</li>
   </ul>
@@ -327,6 +327,7 @@
     <tr><td>49</td><td>Programs in your terminal can ask the model with <code>claude -p</code>. The question goes out to a sandbox of its own, so your login is never in the terminal</td></tr>
     <tr><td>50</td><td>While a command runs, the page says for how long, which program is at work in it, and whether that is busy, also when nothing is printed</td></tr>
     <tr><td>51</td><td>When the time for one try is up, a new worker carries on with the same files, and it does not count as a failure. After three times in a row you are asked whether to keep going, also in the chat</td></tr>
+    <tr><td>52</td><td>One conversation: every message goes to the guide, which answers, or finds out who it is for. It knows why a step is stuck. An OK to a plan, or an answer to a step, becomes a button that you press</td></tr>
   </table></div>
   <p><b>Not built yet:</b> signed evidence and deploying. Unless you choose Claude Code, the agents follow a script. What they build is real, and so are the checks. <code>PLAN.md</code> has the full design.</p>
 </section>

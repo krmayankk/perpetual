@@ -380,6 +380,8 @@ func (t *tx) pass(h holding, to, cause string) error {
 	switch {
 	case !route || state == "stopped":
 		return fmt.Errorf("%w: this message cannot be passed on", ErrInvalid)
+	case to == "accept" && t.get(`SELECT 1 FROM goal WHERE id = ? AND state = 'active' AND offer <> ''`, []any{h.goal}, new(int)):
+	case to == "step" && state == "active" && len(t.questions(h.goal)) > 0:
 	case to == "planner":
 		t.wish(h.goal, text, cause)
 	case to == "workers" && state == "active":
@@ -388,6 +390,16 @@ func (t *tx) pass(h holding, to, cause string) error {
 		return fmt.Errorf("%w: a message cannot be passed on to %q", ErrInvalid, to)
 	}
 	return t.err
+}
+
+// questions are the events with which steps stopped to ask the owner, as far as they still wait.
+func (t *tx) questions(goal int64) (ids []string) {
+	for _, task := range t.list(`SELECT id FROM task WHERE goal = ? AND kind <> 'ask' AND state = 'blocked' ORDER BY id`, goal) {
+		var id string
+		t.get(`SELECT cause FROM task WHERE id = ?`, []any{task}, &id)
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // Answer gives the owner's guidance on a blocked task and puts it back to work.
@@ -569,6 +581,10 @@ func (s *Store) Next(agent, role string, ttl time.Duration) (grant *Grant, err e
 		if role == "guide" && !program {
 			g.Brief.Question, g.Brief.Proof = g.Brief.Proof, ""
 			g.Brief.Status = t.status(goal)
+			var title string
+			if title, g.Work = t.unfinished(goal); g.Work != "" {
+				g.Brief.Status += fmt.Sprintf("The folder you are in holds the unfinished files of %q, so not all in it is checked.\n", title)
+			}
 			t.get(`SELECT coalesce(json_extract(e.body, '$.route'), 0) FROM event e JOIN event a ON a.cause = e.id WHERE a.task = ? AND a.type = 'task.added'`, []any{g.Task}, &g.Brief.Route)
 			g.Brief.Earlier = t.earlier(goal, g.Task)
 		}
@@ -658,7 +674,7 @@ type Report struct {
 	Type    string   `json:"type"` // progress | output | saved | heard | stuck | look | plan | handoff | verdict | reply
 	Text    string   `json:"text,omitempty"`
 	Call    string   `json:"call,omitempty"`    // progress, output: which command the output belongs to
-	To      string   `json:"to,omitempty"`      // reply: who gets the owner's message as well: planner | workers
+	To      string   `json:"to,omitempty"`      // reply: who the owner's message is for, if not you: planner | workers | accept | step
 	What    string   `json:"what,omitempty"`    // live: what it is writing. This is shown and not stored
 	Doing   string   `json:"doing,omitempty"`   // live: which program is at work in the command
 	Command string   `json:"command,omitempty"` // progress: the whole command, when Text is a shorter version
@@ -819,7 +835,16 @@ func (s *Store) Accept(run, fence int64, r Report) (done bool, err error) {
 				return fmt.Errorf("%w: an answer has 1 to %d characters", ErrInvalid, maxReply)
 			}
 			e.Recipient = "human"
-			event := t.emit(e, body{"text": r.Text, "to": r.To})
+			said := body{"text": r.Text, "to": r.To}
+			switch r.To { // the owner's word is then needed once more, as a button, because a guide can misunderstand
+			case "accept":
+				var offer string
+				t.get(`SELECT offer FROM goal WHERE id = ?`, []any{h.goal}, &offer)
+				said["offer"] = offer
+			case "step":
+				said["questions"] = t.questions(h.goal)
+			}
+			event := t.emit(e, said)
 			t.settle(h.task, "verified", event)
 			t.endRun(run, "succeeded", "", event)
 			err = t.pass(h, r.To, event)
