@@ -302,7 +302,7 @@ func (c *Controller) work(a Agent, g *store.Grant, p *process, started chan stru
 		go c.tell(g, stdin, stop)
 	}
 	late := time.AfterFunc(c.MaxRun, func() {
-		c.Store.Fail(g.Run, "failed", fmt.Sprintf("%s: an agent may work for %v minutes at a time", store.ErrLate, c.MaxRun.Minutes()))
+		c.Store.Fail(g.Run, store.Late, fmt.Sprintf("the time for one try is up: an agent may work for %v minutes at a time", c.MaxRun.Minutes()))
 		p.kill()
 	})
 	defer late.Stop()
