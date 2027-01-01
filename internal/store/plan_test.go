@@ -543,6 +543,9 @@ func TestAnAgreementOrAnAnswerIsOnlyOffered(t *testing.T) {
 			t.Errorf("the guide is not told %q in %s", want, g.Brief.Status)
 		}
 	}
+	if err := s.AnswerTo(req(), w.Task, "an older question", "yes"); !errors.Is(err, ErrGone) {
+		t.Error("it answered a question that the owner had not seen", err)
+	}
 	if g.Work != "half" || state(t, s, "task", w.Task) != "blocked" || kinds(t, s, "answer") != 0 {
 		t.Errorf("work %q, %s", g.Work, state(t, s, "task", w.Task))
 	}

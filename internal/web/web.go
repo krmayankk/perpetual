@@ -113,6 +113,7 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 			Web           string // sites the planner may have pages from
 			Auto          bool   // goal: build without an OK for the plan
 			Plan          string // accept, decline: the event that proposed it
+			Question      string // answer: the event that asked it
 			Goal, Task    int64
 			Account, Name string // publish
 			Public        bool   // publish: only if it says so
@@ -145,7 +146,7 @@ func Handler(s *store.Store, team []controller.Agent, port int) http.Handler {
 		case "note":
 			err = s.AddNote(req, c.Goal, c.Task, c.Text)
 		case "answer":
-			err = s.Answer(req, c.Task, c.Text)
+			err = s.AnswerTo(req, c.Task, c.Question, c.Text)
 		case "kill":
 			if err = s.Kill(req, c.Goal); err == nil {
 				err = errors.Join(controller.EndCancelled(s), sandbox.EndShells(s.Home, c.Goal))

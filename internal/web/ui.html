@@ -418,7 +418,7 @@ function reply(text, to = "plan") {
 function meant(e, text) {
   const b = e.body, g = goals.get(e.goal), row = [];
   if (b.to === "accept" && b.offer && b.offer === g.offer) row.push(btn("primary", byID[b.offer].diff?.building ? "Make this change" : "Start building", () => send({do: "accept", goal: e.goal, plan: b.offer})));
-  if (b.to === "step") for (const t of tasks.values()) if (b.questions?.includes(t.question) && needsYou(t)) { const n = stepsOf(t.goal).indexOf(t) + 1; row.push(btn("primary", n ? `Send to step ${n}` : "Send to the planner", () => send({do: "answer", task: t.id, text}))); }
+  if (b.to === "step") for (const t of tasks.values()) if (b.questions?.includes(t.question) && needsYou(t)) { const n = stepsOf(t.goal).indexOf(t) + 1; row.push(btn("primary", n ? `Send to step ${n}` : "Send to the planner", () => send({do: "answer", task: t.id, question: t.question, text}))); }
   for (const x of row) x.disabled = halted;
   return row.length ? [el("div", "row", "", ...row)] : [];
 }
@@ -863,7 +863,7 @@ function headline(t) {
   const step = stepsOf(t.goal).indexOf(t) + 1;
   return `${step ? `Step ${step} is paused` : t.kind === "ask" ? "Your question is waiting" : "Planning is paused"}: ${t.ask.problem || "it needs your answer"}`;
 }
-const agree = t => btn("primary", /^Keep going/.test(t.ask.recommend) ? "Keep going" : "Do that", () => send({do: "answer", task: t.id, text: t.ask.recommend}));
+const agree = t => btn("primary", /^Keep going/.test(t.ask.recommend) ? "Keep going" : "Do that", () => send({do: "answer", task: t.id, question: t.question, text: t.ask.recommend}));
 // The same question in the chat. Words of your own go into the box below it, where you can also ask back.
 function asked(t) {
   const q = t.ask, money = JSON.stringify(q).includes("the spending limit is reached");
@@ -1084,7 +1084,7 @@ $("form").onsubmit = e => { e.preventDefault(); typed({do: "goal", auto: $("auto
 const say = async () => {
   const to = $("to").value;
   const text = $("question").value.trim(); if (!text) return $("question").focus();
-  const ok = await send(to === "say" ? {do: "say", goal: chosen, text} : to === "plan" ? {do: "revise", goal: chosen, text} : to.startsWith("answer-") ? {do: "answer", task: +to.slice(7), text} : {do: "note", goal: chosen, task: +to, text}); $("sayerror").textContent = ok ? "" : $("error").textContent; $("error").textContent = "";
+  const ok = await send(to === "say" ? {do: "say", goal: chosen, text} : to === "plan" ? {do: "revise", goal: chosen, text} : to.startsWith("answer-") ? {do: "answer", task: +to.slice(7), question: tasks.get(+to.slice(7)).question, text} : {do: "note", goal: chosen, task: +to, text}); $("sayerror").textContent = ok ? "" : $("error").textContent; $("error").textContent = "";
   if (ok) { $("question").value = ""; $("view").scrollTop = $("view").scrollHeight; }
 };
 $("say").onsubmit = e => { e.preventDefault(); say(); };

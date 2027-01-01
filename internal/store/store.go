@@ -404,7 +404,17 @@ func (t *tx) questions(goal int64) (ids []string) {
 
 // Answer gives the owner's guidance on a blocked task and puts it back to work.
 func (s *Store) Answer(r Request, task int64, text string) error {
-	return s.once(r, func(t *tx) (string, error) { return t.answer(task, text) })
+	return s.AnswerTo(r, task, "", text)
+}
+
+// AnswerTo answers the question that the owner has seen. If the step asks another by now, the answer does not count.
+func (s *Store) AnswerTo(r Request, task int64, question, text string) error {
+	return s.once(r, func(t *tx) (string, error) {
+		if question != "" && !t.get(`SELECT 1 FROM task WHERE id = ? AND state = 'blocked' AND cause = ?`, []any{task, question}, new(int)) {
+			return "", fmt.Errorf("%w: this question is no longer open", ErrGone)
+		}
+		return t.answer(task, text)
+	})
 }
 
 func (t *tx) answer(task int64, text string) (string, error) {
