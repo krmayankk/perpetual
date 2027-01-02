@@ -480,6 +480,7 @@ type Brief struct {
 	Web     string    `json:"web,omitempty"`     // planner: the sites it may have pages from
 	Looked  int       `json:"looked,omitempty"`  // planner: how often it has asked for pages
 	Rules   string    `json:"rules"`
+	Until   string    `json:"until,omitempty"` // when its time is up, by the clock of its sandbox
 
 	// For a planner that changes a plan.
 	Steps string   `json:"steps,omitempty"` // the accepted plan, and how far it is
@@ -1028,6 +1029,33 @@ func (s *Store) Commit(goal, task int64) (commit string, err error) {
 	return commit, nil
 }
 
+// Late is how a run ends when its time is up. It is recorded as failed, but it says nothing against the work.
+const Late = "late"
+
+// lastStrike says whether one more failure would make the task wait for a person.
+func (t *tx) lastStrike(task int64) bool {
+	return t.get(`SELECT 1 FROM task WHERE id = ? AND strikes + 1 >= ?`, []any{task, maxStrikes}, new(int))
+}
+
+// late lets a new worker carry on with the files of one whose time is up. That is no failure, so it is not a strike.
+// But it costs money, so after a few times in a row the owner decides.
+func (t *tx) late(goal, task int64, cause, why string) {
+	times := 1
+	t.get(`SELECT count(*) + 1 FROM event WHERE task = ? AND type = 'task.returned' AND json_extract(body, '$.late') > 0
+	       AND seq > (SELECT max(seq) FROM event WHERE task = ? AND type IN ('task.added', 'task.changed', 'answer'))`, []any{task, task}, &times)
+	if times < maxStrikes {
+		event := t.emit(Event{Type: "task.returned", Actor: "controller", Recipient: "controller", Goal: goal, Task: task, Cause: cause},
+			body{"why": why, "late": times, "state": "ready"})
+		t.settle(task, "ready", event)
+		return
+	}
+	t.block(goal, task, cause, Report{Problem: "it needs more time", Text: fmt.Sprintf("No check has failed. The time for one try was up %d times in a row, and all files are kept.", times),
+		Need: "Should they keep going?", Recommend: KeepGoing, Details: why}.question())
+}
+
+// KeepGoing is the answer that the page offers when a step needs more time.
+const KeepGoing = "Keep going from where you stopped. Do not improve what already works. Run each check once, and hand in as soon as they pass."
+
 // strike sends a task back after a failure, or to a person after too many.
 func (t *tx) strike(goal, task int64, back, cause, why string) {
 	if t.dropProgram(goal, task, cause, why) {
@@ -1114,6 +1142,10 @@ func (t *tx) block(goal, task int64, cause string, question body) {
 // Fail ends a run that gave no usable result. Lost runs were cut off by us, so they do not count
 // against the task.
 func (s *Store) Fail(run int64, state, why string) error {
+	late := state == Late
+	if late {
+		state = "failed"
+	}
 	return s.write(func(t *tx) error {
 		var goal, task int64
 		var role, started string
@@ -1126,6 +1158,15 @@ func (s *Store) Fail(run int64, state, why string) error {
 		if strings.Contains(why, ErrBudget.Error()) { // trying again would fail the same way, and it is nobody's fault
 			t.block(goal, task, started, Report{Problem: "The budget is used up", Text: "Nothing is wrong with the work, and what was made so far is kept.",
 				Need: "How much may be used in all?", Details: why}.question())
+			return nil
+		}
+		if late && role == "worker" {
+			t.late(goal, task, started, why)
+			return nil
+		}
+		if late && t.lastStrike(task) { // a planner keeps no files, so its try is lost
+			t.block(goal, task, started, Report{Problem: "it needs more time", Text: fmt.Sprintf("The time for one try was up, and this was try %d.", maxStrikes),
+				Need: "Should they try again?", Recommend: "Try again, and keep it simpler, so that it fits into the time.", Details: why}.question())
 			return nil
 		}
 		if state == "failed" {

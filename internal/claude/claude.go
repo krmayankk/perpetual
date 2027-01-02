@@ -328,6 +328,13 @@ func prompt(b store.Brief) string {
 	if b.Finding != "" {
 		p += "\nThis was tried before and sent back. Start by finding out why:\n\n" + b.Finding + "\n"
 	}
+	if b.Until != "" && b.Role == "worker" {
+		p += "\nYou are stopped at " + b.Until + "; the command date -u tells the time. Your files are kept and another worker would carry on, but it has to read its way in first. " +
+			"So hand in as soon as the checks pass, and start no long run that cannot end before then.\n"
+	}
+	if b.Until != "" && b.Role == "planner" {
+		p += "\nYou are stopped at " + b.Until + ", and nothing is kept; the command date -u tells the time. Give your plan well before that.\n"
+	}
 	for _, n := range b.Notes {
 		p += "\nA note from the owner: " + n + "\n"
 	}

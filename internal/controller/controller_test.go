@@ -348,7 +348,7 @@ func TestAgentsThatMisbehaveFailTheirRun(t *testing.T) {
 		"not a report":  {`read b; echo hello`, "not a report"},
 		"wrong role":    {`read b; echo '{"type":"verdict","pass":true}'`, "cannot send"},
 		"crash":         {`read b; echo "no disk" >&2; exit 3`, "no disk"},
-		"takes forever": {`read b; sleep 60`, "ran longer than"},
+		"takes forever": {`read b; sleep 60`, "the time for one try is up"},
 		"no such thing": {``, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

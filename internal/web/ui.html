@@ -279,7 +279,7 @@ function words(e) {
     case "handoff": return `Done: ${b.changed}. Still risky: ${b.risk}`;
     case "verdict": return (b.pass ? "✓ It works. " : "✗ Rejected. ") + b.checks.map(c => `${c.ok ? "✓" : "✗"} ${c.name}${c.ok ? "" : " → " + lastLine(c.output)}`).join("; ");
     case "task.verified": return `Verified: ${title}`;
-    case "task.returned": return `Back in the queue: ${title}. ${lastLine(b.why)}`;
+    case "task.returned": return b.late ? `${title}: the time for one try was up, so another worker carries on with the same files. Nothing is wrong.` : `Back in the queue: ${title}. ${lastLine(b.why)}`;
     case "task.blocked": return b.planner ? `${title || "A step"}: ${b.problem || "it cannot be finished as planned"}. ${b.text} The planner now works out what to change, and you decide.` : `Needs you: ${b.problem || title}. ${b.need}`;
     case "run.ended": return b.state === "succeeded" ? "Thanks, that's recorded" : b.state === "stuck" ? "Thanks for stopping. I'll ask." : `Your run is over (${b.state}). ${b.why}`;
     case "goal.achieved": return "Goal achieved. Every task is verified.";
@@ -468,7 +468,9 @@ function drawChat(view) {
       news(e, "", `Found on the way, and left alone: ${b.fault}`);
       if (asked) talk.append(el("p", "dim small", "✓ You asked for a step of its own")); else if (goals.get(e.goal).state !== "stopped") talk.append(el("div", "row", "", btn("small", "Give it a step of its own", () => send({do: "revise", goal: e.goal, text: words}))));
     }
-    if (e.type === "task.blocked" && t.kind !== "ask") news(e, b.planner ? "" : "bad", words(e));
+    if (e.type === "task.returned" && b.late) news(e, "", words(e));
+    if (e.type === "task.blocked" && t.kind !== "ask" && needsYou(t) && e === events.findLast(x => x.type === "task.blocked" && x.task === t.id)) talk.append(asked(t));
+    else if (e.type === "task.blocked" && t.kind !== "ask") news(e, b.planner ? "" : "bad", words(e));
     if (e.type === "task.verified") built = true;
     if (e.type === "goal.stopped" || e.type === "goal.achieved" && built) { news(e, tone(e), words(e)); built = false; }
   }
@@ -849,19 +851,30 @@ function raise(done) {
   return [el("p", "dim", `${money(spent)} is used so far. The budget is for everything ever run with this data, not for this step alone.`), form, note];
 }
 $("money").onclick = () => { const d = $("publish"), title = el("h2", "", "Budget"); title.id = "ptitle"; d.replaceChildren(title, ...raise(() => d.close()), btn("", "Cancel", () => d.close())); d.showModal(); d.querySelector("input").select(); };
+function headline(t) {
+  const step = stepsOf(t.goal).indexOf(t) + 1;
+  return `${step ? `Step ${step} is paused` : t.kind === "ask" ? "Your question is waiting" : "Planning is paused"}: ${t.ask.problem || "it needs your answer"}`;
+}
+const agree = t => btn("primary", /^Keep going/.test(t.ask.recommend) ? "Keep going" : "Do that", () => send({do: "answer", task: t.id, text: t.ask.recommend}));
+// The same question in the chat, which is drawn again all the time. So typing an answer happens in the panel.
+function asked(t) {
+  const q = t.ask, money = JSON.stringify(q).includes("the spending limit is reached");
+  return el("div", "ask", "", el("h2", "", headline(t)), el("p", "", q.problem ? q.why : ""), el("p", "", q.need), ...(q.recommend ? [el("p", "", "", el("b", "", "Recommended: "), q.recommend)] : []),
+    el("div", "row", "", ...(q.recommend ? [agree(t)] : []), btn(q.recommend ? "" : "primary", money ? "Raise the budget" : q.recommend ? "Answer something else" : "Answer", () => showNeeds(true))));
+}
 function question(t) {
-  const q = t.ask, steps = stepsOf(t.goal), step = steps.indexOf(t) + 1;
+  const q = t.ask;
   // Older questions have no headline, and all of their text in one piece.
   const details = q.problem ? q.details : [q.why, q.details].filter(Boolean).join("\n\n");
   const say = text => send({do: "answer", task: t.id, text}), form = el("form"), input = el("input"), own = btn("", "Answer something else", () => { form.hidden = false; own.hidden = true; input.focus(); });
   input.placeholder = "Your answer"; input.setAttribute("aria-label", `Answer for ${t.title}`);
   form.append(input, el("button", q.recommend ? "" : "primary", "Send")); form.hidden = !!q.recommend;
   form.onsubmit = e => { e.preventDefault(); input.value.trim() ? say(input.value.trim()) : input.focus(); };
-  const others = el("p", "dim small others"), box = el("div", "ask", "", el("h2", "", `${step ? `Step ${step} is paused` : t.kind === "ask" ? "Your question is waiting" : "Planning is paused"}: ${q.problem || "it needs your answer"}`), others);
+  const others = el("p", "dim small others"), box = el("div", "ask", "", el("h2", "", headline(t)), others);
   if (q.problem) box.append(el("p", "", q.why));
   box.append(el("p", "", q.need));
   if (JSON.stringify(q).includes("the spending limit is reached")) { box.append(...raise(() => {})); return box; }
-  if (q.recommend) box.append(el("p", "", "", el("b", "", "Recommended: "), q.recommend), el("div", "row", "", btn("primary", "Do that", () => say(q.recommend)), own));
+  if (q.recommend) box.append(el("p", "", "", el("b", "", "Recommended: "), q.recommend), el("div", "row", "", agree(t), own));
   box.append(form);
   if (details) box.append(el("details", "", "", el("summary", "", "Details"), ...md(details)));
   return box;
