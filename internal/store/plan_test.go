@@ -495,3 +495,58 @@ func TestAWorkerReportsAContradictionOnce(t *testing.T) {
 		t.Fatal("it goes round in a circle")
 	}
 }
+
+// The guide may have misunderstood, so agreeing to a plan or answering a step only offers a button.
+func TestAnAgreementOrAnAnswerIsOnlyOffered(t *testing.T) {
+	s, req := finished(t)
+	ask := func(text, to string) (*Grant, error) {
+		t.Helper()
+		must(t, s.Say(req(), 1, text))
+		g := next(t, s, "guide")
+		_, err := s.Accept(g.Run, g.Fence, Report{Type: "reply", Text: "ok", To: to})
+		return g, err
+	}
+	for _, to := range []string{"accept", "step"} {
+		if _, err := ask("yes", to); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s, though nothing waits: %v", to, err)
+		}
+		must(t, s.Kill(req(), 1)) // that question
+	}
+	must(t, s.Revise(req(), 1, "add c"))
+	d := draft("c")
+	d.Title, d.Checks = "Add the letter c", []Command{{Name: "own", Run: "own"}}
+	accept(t, s, next(t, s, "planner"), Report{Type: "plan", Text: "because", Tasks: []Draft{d}})
+	offer := offerOf(t, s)
+	g, err := ask("yes, go ahead", "accept")
+	must(t, err)
+	if !strings.Contains(g.Brief.Status, "Add the letter c") {
+		t.Errorf("the guide does not know the plan that waits: %s", g.Brief.Status)
+	}
+	if _, err := ask("what does it do?", ""); err != nil || offerOf(t, s) != offer || kinds(t, s, "plan.accepted") != 1 {
+		t.Fatal("talking about the plan changed something", err)
+	}
+	must(t, s.AcceptPlan(req(), 1, offer))
+	var w *Grant
+	for range maxStrikes {
+		w = next(t, s, "worker")
+		for _, r := range []Report{{Type: "saved", Work: "half"}, {Type: "progress", Text: "sawing wood"}} {
+			if _, err := s.Accept(w.Run, w.Fence, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		must(t, s.Fail(w.Run, "failed", "the saw broke"))
+	}
+	g, err = ask("use the other saw", "step")
+	must(t, err)
+	for _, want := range []string{"the saw broke", "sawing wood", Waiting, "unfinished files"} {
+		if !strings.Contains(g.Brief.Status, want) {
+			t.Errorf("the guide is not told %q in %s", want, g.Brief.Status)
+		}
+	}
+	if err := s.AnswerTo(req(), w.Task, "an older question", "yes"); !errors.Is(err, ErrGone) {
+		t.Error("it answered a question that the owner had not seen", err)
+	}
+	if g.Work != "half" || state(t, s, "task", w.Task) != "blocked" || kinds(t, s, "answer") != 0 {
+		t.Errorf("work %q, %s", g.Work, state(t, s, "task", w.Task))
+	}
+}

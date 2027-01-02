@@ -22,6 +22,7 @@ and whether anything needs them. They never need a terminal or the raw record to
 
 | What happened | Fixed by |
 | --- | --- |
+| "Where are you stuck right now?" was taken for the answer of a paused step. The guide did not know why a step was stuck, and "yes, go ahead" withdrew the plan it was about | #52 |
 | An agent's window stood still for minutes, because most long commands print nothing until they end | #50 |
 | A step ran out of time three times. The page said "It failed 3 times" and "What should they do differently?", though nothing was wrong, and the chat had no button | #51 |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |

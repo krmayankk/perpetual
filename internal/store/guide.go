@@ -51,7 +51,19 @@ func (t *tx) status(goal int64) string {
 		b.WriteString("\nThere is no plan yet.\n")
 	}
 	if t.get(`SELECT offer FROM goal WHERE id = ? AND offer <> ''`, []any{goal}, &plan) {
-		b.WriteString("(The planner's latest plan is waiting for the owner to accept it, under the chat. Until then these steps count, if there are any.)\n")
+		b.WriteString("(The planner's latest plan is waiting for the owner to accept it. Until then these steps count, if there are any.)\n")
+		p := t.planOf(plan)
+		fmt.Fprintf(&b, "\nThe plan that waits: %s\n", cut(p.Text, 2000))
+		for _, d := range p.Tasks {
+			fmt.Fprintf(&b, "- %s: %s\n", d.Title, cut(d.Proof, 400))
+		}
+		for _, key := range p.Drop {
+			fmt.Fprintf(&b, "- It drops %s\n", key)
+		}
+		for _, a := range p.Asks {
+			fmt.Fprintf(&b, "- It asks the owner: %s It recommends: %s\n", a.Question, a.Recommend)
+		}
+		b.WriteString("\nSteps that count now:\n")
 	}
 	for i, id := range t.list(`SELECT id FROM task k WHERE goal = ? AND kind = 'work' AND NOT EXISTS (SELECT 1 FROM event WHERE task = k.id AND type = 'task.dropped') ORDER BY id`, goal) {
 		var title, state, finding string
@@ -63,11 +75,14 @@ func (t *tx) status(goal int64) string {
 		}
 		b.WriteString("\n")
 	}
+	for _, id := range t.list(`SELECT id FROM task WHERE goal = ? AND kind <> 'ask' AND state NOT IN ('verified', 'abandoned') ORDER BY id`, goal) {
+		b.WriteString(t.tries(id))
+	}
 	for _, id := range t.list(`SELECT id FROM task WHERE goal = ? AND kind <> 'ask' AND state = 'blocked' ORDER BY id`, goal) {
-		var title, why, need string
-		t.get(`SELECT t.title, json_extract(e.body, '$.why'), json_extract(e.body, '$.need') || ' ' || coalesce(json_extract(e.body, '$.recommend'), '') FROM task t JOIN event e ON e.id = t.cause WHERE t.id = ?`,
-			[]any{id}, &title, &why, &need)
-		fmt.Fprintf(&b, "\nWaiting for the owner, in %q: %s %s\n", title, cut(why, 1000), cut(need, 1000))
+		var title, why, need, details string
+		t.get(`SELECT t.title, json_extract(e.body, '$.why'), json_extract(e.body, '$.need') || ' ' || coalesce(json_extract(e.body, '$.recommend'), ''), coalesce(json_extract(e.body, '$.details'), '') FROM task t JOIN event e ON e.id = t.cause WHERE t.id = ?`,
+			[]any{id}, &title, &why, &need, &details)
+		fmt.Fprintf(&b, "\n%s %q: %s %s\nDetails: %s\n", Waiting, title, cut(why, 1000), cut(need, 1000), cut(details, 3000))
 	}
 	for _, id := range t.list(`SELECT r.id FROM run r JOIN task t ON t.id = r.task WHERE t.goal = ? AND t.kind <> 'ask' AND r.state = 'running' ORDER BY r.id`, goal) {
 		var agent, title, since string
@@ -89,12 +104,63 @@ func (t *tx) status(goal int64) string {
 	return b.String()
 }
 
-// earlier returns the last questions about a goal with their answers, without the current one.
+// Waiting starts the line about a step that waits for the owner.
+const Waiting = "Waiting for the owner, in"
+
+// tries says how the runs of an unfinished step ended, and what the last one did before that.
+func (t *tx) tries(task int64) string {
+	var b strings.Builder
+	var title, doing string
+	t.get(`SELECT title FROM task WHERE id = ?`, []any{task}, &title)
+	ended := t.list(`SELECT id FROM (SELECT id FROM run WHERE task = ? AND state NOT IN ('running', 'succeeded') ORDER BY id DESC LIMIT 5) ORDER BY id`, task)
+	for _, run := range ended {
+		var agent, from, to, why string
+		t.get(`SELECT r.agent, a.at, z.at, coalesce(json_extract(z.body, '$.why'), '') FROM run r JOIN event a ON a.id = r.started JOIN event z ON z.run = r.id AND z.type = 'run.ended'
+		       WHERE r.id = ?`, []any{run}, &agent, &from, &to, &why)
+		fmt.Fprintf(&b, "\n%s worked on %q from %s to %s and did not finish: %s\n", agent, title, from, to, cut(why, 1000))
+	}
+	if t.get(`SELECT state FROM task WHERE id = ? AND state <> 'leased'`, []any{task}, &doing) && len(ended) > 0 {
+		b.WriteString("The last things it said, ran or saw, oldest first:\n")
+		for _, x := range t.texts(`SELECT seq FROM (SELECT seq FROM event WHERE run = ? AND type IN ('progress', 'output') ORDER BY seq DESC LIMIT 14) ORDER BY seq`, ended[len(ended)-1]) {
+			b.WriteString("- " + cut(x, 500) + "\n")
+		}
+	}
+	return b.String()
+}
+
+// unfinished is the one step that waits for the owner, if it has files: the guide can look at them to say what is wrong.
+func (t *tx) unfinished(goal int64) (title, work string) {
+	if stuck := t.list(`SELECT id FROM task WHERE goal = ? AND kind = 'work' AND state = 'blocked' AND work <> ''`, goal); len(stuck) == 1 {
+		t.get(`SELECT title, work FROM task WHERE id = ?`, []any{stuck[0]}, &title, &work)
+	}
+	return title, work
+}
+
+// earlier is the conversation so far: what the owner said to anybody, and what came back. Oldest first, without the
+// message that is being answered.
 func (t *tx) earlier(goal, task int64) (out []string) {
-	for _, id := range t.list(`SELECT id FROM (SELECT id FROM task WHERE goal = ? AND kind = 'ask' AND title <> ? AND state = 'verified' AND id < ? ORDER BY id DESC LIMIT 6) ORDER BY id`, goal, programTitle, task) {
-		var question, reply string
-		t.get(`SELECT t.proof, json_extract(e.body, '$.text') FROM task t JOIN event e ON e.id = t.cause WHERE t.id = ?`, []any{id}, &question, &reply)
-		out = append(out, "Question: "+cut(question, 2000)+"\nAnswer: "+cut(reply, 4000))
+	for _, seq := range t.list(`SELECT seq FROM (SELECT e.seq FROM event e LEFT JOIN task k ON k.id = e.task WHERE e.goal = ?
+	             AND e.type IN ('ask', 'reply', 'note', 'revise', 'answer', 'heard', 'plan', 'plan.accepted', 'plan.declined', 'task.blocked')
+	             AND coalesce(k.title, '') <> ? AND (e.type NOT IN ('note', 'revise') OR e.actor = 'human')
+	             AND NOT EXISTS (SELECT 1 FROM event c WHERE c.id = e.cause AND c.type = 'reply')
+	             AND e.seq < (SELECT max(seq) FROM event WHERE type = 'ask' AND id = (SELECT cause FROM event WHERE task = ? AND type = 'task.added'))
+	             ORDER BY e.seq DESC LIMIT 40) ORDER BY seq`, goal, programTitle, task) {
+		var kind, actor, text string
+		t.get(`SELECT type, actor, coalesce(json_extract(body, '$.text'), '') || ' ' || coalesce(json_extract(body, '$.need'), '') FROM event WHERE seq = ?`, []any{seq}, &kind, &actor, &text)
+		who := "The owner"
+		switch kind {
+		case "reply":
+			who = "You"
+		case "plan", "heard":
+			who = actor
+		case "task.blocked":
+			who = "A step stopped and asked"
+		case "plan.accepted", "plan.declined":
+			text = "(" + strings.Replace(kind, "plan.", "", 1) + " the plan)"
+		}
+		if text = cut(text, 2000); text != "" {
+			out = append(out, who+": "+text)
+		}
 	}
 	return out
 }

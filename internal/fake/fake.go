@@ -67,6 +67,9 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 	switch b.Role {
 	case "guide":
 		say("Looking at how it is going")
+		if to := meant(b.Status, b.Question); b.Route && to != "" {
+			return enc.Encode(store.Report{Type: "reply", To: to, Text: "I take this as your answer. Press the button to send it."})
+		}
 		if b.Route && wanted(b.Question) != "" && !strings.Contains(b.Question, "?") {
 			return enc.Encode(store.Report{Type: "reply", To: "planner", Text: "The planner has this now. You will see its changed plan here."})
 		}
@@ -162,4 +165,17 @@ func Run(in io.Reader, out io.Writer, pace time.Duration) error {
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	return lines[len(lines)-1]
+}
+
+// meant is how the made-up guides understand an answer to what is waiting. Anything with a question mark is a question.
+func meant(status, text string) string {
+	word, _, _ := strings.Cut(strings.ToLower(text), " ")
+	switch {
+	case strings.Contains(text, "?"):
+	case strings.Contains(status, store.Waiting):
+		return "step"
+	case strings.Contains(status, "The plan that waits:") && strings.Contains("|yes|yes,|ok|ok,|go|", "|"+word+"|"):
+		return "accept"
+	}
+	return ""
 }

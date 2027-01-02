@@ -226,7 +226,7 @@ function apply(e) {
     case "pages.saved": task.state = "ready"; break;
     case "handoff": task.files = true; task.state = "submitted"; break;
     case "answer": task.strikes = 0; task.state = b.state; break;
-    case "task.returned": case "task.blocked": task.ask = b; task.state = b.state; task.strikes = b.strikes ?? task.strikes; task.why = b.why; break;
+    case "task.returned": case "task.blocked": task.ask = b; task.question = e.id; task.state = b.state; task.strikes = b.strikes ?? task.strikes; task.why = b.why; break;
     case "kill": if (!e.goal) halted = true; break;
     case "publishing": case "published": goal.published = b; break;
     case "release": halted = false; break;
@@ -378,16 +378,16 @@ const busyOn = goal => [...runs.values()].filter(r => r.goal === goal && r.state
 const after = e => [...runs.values()].some(r => r.goal === e.goal && /^(worker|planner)$/.test(r.brief.role) && r.at > e.at && (!e.task || r.task === e.task)); // someone started since, and has it in the brief
 function drawTo() {
   const g = goals.get(chosen), workers = busyOn(chosen).filter(r => r.brief.role === "worker").map(r => [String(r.task), `Only ${name(r.agent)}, busy with: ${r.brief.task}`]);
-  const early = g?.offer || [...tasks.values()].some(t => t.goal === chosen && t.kind === "plan" && t.state === "blocked"); // then the plan is what you talk about
-  const planner = g && g.state !== "stopped" ? [["plan", "The planner"]] : [], team = [["say", "Whoever can answer or do it"]];
-  const list = [...(early ? [...planner, ...team] : [...team, ...planner]), ...workers], key = chosen + JSON.stringify(list);
+  const planner = g && g.state !== "stopped" ? [["plan", "The planner"]] : [], team = [["say", "Whoever it is for"]];
+  const waits = [...tasks.values()].filter(t => t.goal === chosen && needsYou(t) && t.kind !== "ask").map(t => ["answer-" + t.id, `Only the step that waits: ${t.title}`]);
+  const list = [...team, ...planner, ...waits, ...workers], key = chosen + JSON.stringify(list);
   if ($("to").dataset.for === key) return;
   const was = $("to").dataset.goal === String(chosen) && ($("to").dataset.picked || $("question").value.trim()) ? $("to").value : ""; if (!was) $("to").dataset.picked = ""; $("to").dataset.for = key; $("to").dataset.goal = chosen; $("to").replaceChildren(...list.map(([v, text]) => new Option(text, v)));
   if (list.some(([v]) => v === was)) $("to").value = was;
   else if (was && $("question").value.trim()) $("sayerror").textContent = "That step is over. Choose again who this is for.";
   hint();
 }
-const hint = () => { $("question").placeholder = $("to").value === "say" ? "Ask anything, or say what should be different" : $("to").value === "plan" ? goals.get(chosen)?.state === "achieved" ? "Say what to add or change. You see a plan first" : "Say what should be different about the plan, or ask why" : "Say what should be different, in your own words"; };
+const hint = () => { $("question").placeholder = $("to").value === "say" ? "Ask anything, or say what you want" : $("to").value === "plan" ? goals.get(chosen)?.state === "achieved" ? "Say what to add or change. You see a plan first" : "Say what should be different about the plan, or ask why" : "Say what should be different, in your own words"; };
 // A plan, or a change to it: what it says, and what you can do about it.
 function proposal(e) {
   const b = e.body, d = e.diff, out = md(b.text || "Here is the plan."), g = goals.get(e.goal), open = g.offer === e.id;
@@ -411,8 +411,16 @@ function proposal(e) {
   return out;
 }
 // Starts a message to the planner.
-function reply(text) {
-  if (tab !== "chat") go("chat"); $("to").value = "plan"; $("to").dataset.picked = "1"; hint(); const q = $("question"); if (text && !q.value.includes(text)) q.value += (q.value && !q.value.endsWith("\n") ? "\n" : "") + text; q.focus(); q.setSelectionRange(q.value.length, q.value.length);
+function reply(text, to = "plan") {
+  if (tab !== "chat") go("chat"); drawTo(); $("to").value = to; $("to").dataset.picked = "1"; hint(); const q = $("question"); if (text && !q.value.includes(text)) q.value += (q.value && !q.value.endsWith("\n") ? "\n" : "") + text; q.focus(); q.setSelectionRange(q.value.length, q.value.length);
+}
+// The guide took your words for an OK, or for the answer a step waits for. It can be wrong, so you press the button.
+function meant(e, text) {
+  const b = e.body, g = goals.get(e.goal), row = [];
+  if (b.to === "accept" && b.offer && b.offer === g.offer) row.push(btn("primary", byID[b.offer].diff?.building ? "Make this change" : "Start building", () => send({do: "accept", goal: e.goal, plan: b.offer})));
+  if (b.to === "step") for (const t of tasks.values()) if (b.questions?.includes(t.question) && needsYou(t)) { const n = stepsOf(t.goal).indexOf(t) + 1; row.push(btn("primary", n ? `Send to step ${n}` : "Send to the planner", () => send({do: "answer", task: t.id, question: t.question, text}))); }
+  for (const x of row) x.disabled = halted;
+  return row.length ? [el("div", "row", "", ...row)] : [];
 }
 // What came back to a message for agents, right below it.
 const doing = /^(Running:|Writing|Changing|Reading|Looking for|Asking) /;
@@ -455,7 +463,7 @@ function drawChat(view) {
     if (e.type === "ask") {
       mine("mine")(e, b.text);
       const job = [...tasks.values()].find(x => x.asked === e.id), done = job && events.findLast(x => x.type === "reply" && x.task === job.id), run = job && [...runs.values()].findLast(r => r.task === job.id);
-      if (done) mine("")(e, whoSpan("guide"), ...md(done.body.text));
+      if (done) { mine("")(e, whoSpan("guide"), ...md(done.body.text)); talk.append(...meant(done, b.text)); }
       else if (job) mine("")(e, whoSpan("guide"), el("p", "dim", job.state === "leased" ? run?.says || "Reading your message" : job.state === "ready" ? "Waiting for its turn" : job.state === "blocked" ? "I could not answer. " + lastLine(job.why) : "Stopped"));
     }
     if (e.type === "pages.saved") { const [saved, not] = words(e).split(" Not saved: "); news(e, "dim", saved + (not ? " See why the others were not." : "")); }
@@ -479,7 +487,7 @@ function drawChat(view) {
   // Below the conversation, what is going on right now.
   const atWork = [...runs.values()].filter(r => r.goal === chosen && r.state === "running" && r.brief.role !== "guide"); if (atWork.length) talk.append(el("div", "peeks", "", ...atWork.map(r => peek(r, r !== at ? "" : stepsOf(chosen).length ? "Its plan appears here. Nothing changes before you say OK." : "Its plan appears here."))));
   const active = goals.get(chosen).state === "active", ask = text => btn("", text, () => send({do: "ask", goal: chosen, text}));
-  if (!halted) talk.append(el("div", "try", "", ask("What is going on?"), ask("What is this good for?"), active ? ask("What could go wrong?") : ask("How do I use it?"), ...(goals.get(chosen).state === "achieved" ? [btn("", "Change or extend it", () => reply(""))] : [])));
+  if (!halted) talk.append(el("div", "try", "", ask("What is going on?"), ask("What is this good for?"), [...tasks.values()].some(t => t.goal === chosen && t.kind !== "ask" && needsYou(t)) ? ask("Why is it stuck?") : active ? ask("What could go wrong?") : ask("How do I use it?"), ...(goals.get(chosen).state === "achieved" ? [btn("", "Change or extend it", () => reply(""))] : [])));
   view.append(talk);
 }
 
@@ -855,27 +863,24 @@ function headline(t) {
   const step = stepsOf(t.goal).indexOf(t) + 1;
   return `${step ? `Step ${step} is paused` : t.kind === "ask" ? "Your question is waiting" : "Planning is paused"}: ${t.ask.problem || "it needs your answer"}`;
 }
-const agree = t => btn("primary", /^Keep going/.test(t.ask.recommend) ? "Keep going" : "Do that", () => send({do: "answer", task: t.id, text: t.ask.recommend}));
-// The same question in the chat, which is drawn again all the time. So typing an answer happens in the panel.
+const agree = t => btn("primary", /^Keep going/.test(t.ask.recommend) ? "Keep going" : "Do that", () => send({do: "answer", task: t.id, question: t.question, text: t.ask.recommend}));
+// The same question in the chat. Words of your own go into the box below it, where you can also ask back.
 function asked(t) {
   const q = t.ask, money = JSON.stringify(q).includes("the spending limit is reached");
   return el("div", "ask", "", el("h2", "", headline(t)), el("p", "", q.problem ? q.why : ""), el("p", "", q.need), ...(q.recommend ? [el("p", "", "", el("b", "", "Recommended: "), q.recommend)] : []),
-    el("div", "row", "", ...(q.recommend ? [agree(t)] : []), btn(q.recommend ? "" : "primary", money ? "Raise the budget" : q.recommend ? "Answer something else" : "Answer", () => showNeeds(true))));
+    el("div", "row", "", ...(q.recommend ? [agree(t)] : []), btn(q.recommend ? "" : "primary", money ? "Raise the budget" : q.recommend ? "Ask or answer something else" : "Ask or answer", () => money ? showNeeds(true) : reply("", "say"))));
 }
 function question(t) {
   const q = t.ask;
   // Older questions have no headline, and all of their text in one piece.
   const details = q.problem ? q.details : [q.why, q.details].filter(Boolean).join("\n\n");
-  const say = text => send({do: "answer", task: t.id, text}), form = el("form"), input = el("input"), own = btn("", "Answer something else", () => { form.hidden = false; own.hidden = true; input.focus(); });
-  input.placeholder = "Your answer"; input.setAttribute("aria-label", `Answer for ${t.title}`);
-  form.append(input, el("button", q.recommend ? "" : "primary", "Send")); form.hidden = !!q.recommend;
-  form.onsubmit = e => { e.preventDefault(); input.value.trim() ? say(input.value.trim()) : input.focus(); };
+  const own = btn(q.recommend ? "" : "primary", q.recommend ? "Ask or answer something else" : "Ask or answer", () => { showNeeds(false); chosen = t.goal; go("chat"); reply("", "say"); });
   const others = el("p", "dim small others"), box = el("div", "ask", "", el("h2", "", headline(t)), others);
   if (q.problem) box.append(el("p", "", q.why));
   box.append(el("p", "", q.need));
   if (JSON.stringify(q).includes("the spending limit is reached")) { box.append(...raise(() => {})); return box; }
-  if (q.recommend) box.append(el("p", "", "", el("b", "", "Recommended: "), q.recommend), el("div", "row", "", agree(t), own));
-  box.append(form);
+  if (q.recommend) box.append(el("p", "", "", el("b", "", "Recommended: "), q.recommend));
+  box.append(el("div", "row", "", ...(q.recommend ? [agree(t)] : []), own));
   if (details) box.append(el("details", "", "", el("summary", "", "Details"), ...md(details)));
   return box;
 }
@@ -1079,7 +1084,7 @@ $("form").onsubmit = e => { e.preventDefault(); typed({do: "goal", auto: $("auto
 const say = async () => {
   const to = $("to").value;
   const text = $("question").value.trim(); if (!text) return $("question").focus();
-  const ok = await send(to === "say" ? {do: "say", goal: chosen, text} : to === "plan" ? {do: "revise", goal: chosen, text} : {do: "note", goal: chosen, task: +to, text}); $("sayerror").textContent = ok ? "" : $("error").textContent; $("error").textContent = "";
+  const ok = await send(to === "say" ? {do: "say", goal: chosen, text} : to === "plan" ? {do: "revise", goal: chosen, text} : to.startsWith("answer-") ? {do: "answer", task: +to.slice(7), question: tasks.get(+to.slice(7)).question, text} : {do: "note", goal: chosen, task: +to, text}); $("sayerror").textContent = ok ? "" : $("error").textContent; $("error").textContent = "";
   if (ok) { $("question").value = ""; $("view").scrollTop = $("view").scrollHeight; }
 };
 $("say").onsubmit = e => { e.preventDefault(); say(); };
