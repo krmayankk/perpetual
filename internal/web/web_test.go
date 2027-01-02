@@ -288,16 +288,16 @@ func TestAStreamCarriesOnWhereThePageWas(t *testing.T) {
 func TestThePageSeesWhatIsBeingWritten(t *testing.T) {
 	s := history(t)
 	before, _ := s.Events(0, 1e6)
-	s.Live.Show(7, "Writing a file", "a\nb")
+	s.Live.Show(7, "Writing a file", "a\nb", "")
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
-	time.AfterFunc(200*time.Millisecond, func() { s.Live.Show(7, "", "ok") })
+	time.AfterFunc(200*time.Millisecond, func() { s.Live.Show(7, "", "ok", "go test, busy") })
 	w := httptest.NewRecorder()
 	Handler(s, nil, 8421).ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:8421/events", nil))
 	got := w.Body.String()
 	for _, want := range []string{`event: now
 data: {"run":7,"what":"Writing a file","text":"a\nb"}`, `event: now
-data: {"run":7,"what":"","text":"ok"}`} {
+data: {"run":7,"what":"","text":"ok","doing":"go test, busy"}`} {
 		if strings.Count(got, strings.ReplaceAll(want, `\ndata`, "\ndata")) != 1 {
 			t.Errorf("%s is not there exactly once", want)
 		}

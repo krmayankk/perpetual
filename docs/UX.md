@@ -22,6 +22,7 @@ and whether anything needs them. They never need a terminal or the raw record to
 
 | What happened | Fixed by |
 | --- | --- |
+| An agent's window stood still for minutes, because most long commands print nothing until they end | #50 |
 | A stuck agent asked its question at the end of 20 lines of technical text, without saying what it would do | #20 |
 | A program that needs a model, such as `soup ask`, did not work in the terminal | #49 |
 | "Is it still trying? Why again? Did it get my message? Do I have to do anything?" needed a look into the database | #48 |

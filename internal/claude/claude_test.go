@@ -17,7 +17,7 @@ func translate(t *testing.T, lines string) (changed string, heard []string, fini
 		if r.Type == "heard" {
 			heard = append(heard, r.Note+"="+r.Text)
 		}
-	}, func() { finished++ })
+	}, func() { finished++ }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestCommandsAreShownWithTheirOutput(t *testing.T) {
 	_, err := Translate(strings.NewReader(
 		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"1","name":"Bash","input":{"command":"go test\n./..."}},{"type":"tool_use","id":"2","name":"Read","input":{"file_path":"x"}}]}}`+"\n"+
 			`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"2","content":"a whole file"},{"type":"tool_result","tool_use_id":"1","is_error":true,"content":[{"type":"text","text":"`+long+`"}]}]}}`+"\n"+
-			fmt.Sprintf(done, "x")), func(r store.Report) { got = append(got, r) }, func() {})
+			fmt.Sprintf(done, "x")), func(r store.Report) { got = append(got, r) }, func() {}, nil)
 	if err != nil || len(got) != 3 {
 		t.Fatal(err, len(got))
 	}

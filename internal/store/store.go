@@ -659,6 +659,7 @@ type Report struct {
 	Call    string   `json:"call,omitempty"`    // progress, output: which command the output belongs to
 	To      string   `json:"to,omitempty"`      // reply: who gets the owner's message as well: planner | workers
 	What    string   `json:"what,omitempty"`    // live: what it is writing. This is shown and not stored
+	Doing   string   `json:"doing,omitempty"`   // live: which program is at work in the command
 	Command string   `json:"command,omitempty"` // progress: the whole command, when Text is a shorter version
 	Failed  bool     `json:"failed,omitempty"`  // output: the command did not succeed
 	Note    string   `json:"note,omitempty"`    // heard: which note it has read. Text is its answer, or empty
